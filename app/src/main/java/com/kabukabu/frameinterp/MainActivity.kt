@@ -27,6 +27,19 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var toggleBtn: Button
     private var running = false
+    private var lastNotifiedPid = 0
+
+    private fun notifyFi(label: String, src: Int, dst: Int) {
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(android.app.NotificationChannel("fi", "フレーム補間", android.app.NotificationManager.IMPORTANCE_LOW))
+        val n = android.app.Notification.Builder(this, "fi")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("フレーム補間ON")
+            .setContentText("$label $src→${dst}fps")
+            .setAutoCancel(true)
+            .build()
+        nm.notify(1, n)
+    }
     private lateinit var diagView: TextView
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -50,6 +63,14 @@ class MainActivity : Activity() {
                         sb.append("gpu=").append(o.optString("gpu")).append("\n")
                         sb.append("電池温度: ").append(o.optInt("battery") / 10.0).append("℃")
                         if (o.optBoolean("paused")) sb.append("（高温停止中）")
+                        val curPid = o.optInt("pid")
+                        if (curPid != 0 && curPid != lastNotifiedPid) {
+                            lastNotifiedPid = curPid
+                            val g = o.optString("game")
+                            val label = entries.firstOrNull { it.pkg == g }?.label ?: g
+                            notifyFi(label, o.optInt("src"), o.optInt("dst"))
+                        }
+                        if (curPid == 0) lastNotifiedPid = 0
                     } catch (e: Exception) {
                         sb.append("サービス応答なし: ").append(e.message)
                     }
@@ -132,6 +153,7 @@ class MainActivity : Activity() {
         scroll.addView(listBox)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
     }
 
