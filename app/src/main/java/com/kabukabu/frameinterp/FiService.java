@@ -83,7 +83,11 @@ public class FiService extends IFiService.Stub {
         } catch (Exception e) { return ""; }
     }
     static String get(String ns, String key) { return exec("settings", "get", ns, key); }
-    static void put(String ns, String key, String val) { exec("settings", "put", ns, key, val); }
+    // On OriginOS 7 `settings put` silently does nothing; content insert works.
+    static void put(String ns, String key, String val) {
+        exec("content", "insert", "--uri", "content://settings/" + ns,
+                "--bind", "name:s:" + key, "--bind", "value:s:" + val.replace(":", "\\:"));
+    }
 
     static void offAll() {
         put("system", "gamecube_frame_interpolation", "0:-1:0:0:0");
@@ -107,7 +111,10 @@ public class FiService extends IFiService.Stub {
     private int readTemp() {
         try (BufferedReader r = new BufferedReader(new FileReader("/sys/class/power_supply/battery/temp"))) {
             return Integer.parseInt(r.readLine().trim());
-        } catch (Exception e) { return 0; }
+        } catch (Exception e) {
+            String out = exec("sh", "-c", "dumpsys battery | grep -m1 -i temperature | grep -o '[0-9]*'");
+            try { return Integer.parseInt(out.trim()); } catch (Exception e2) { return 0; }
+        }
     }
 
     private int pidof(String name) {
