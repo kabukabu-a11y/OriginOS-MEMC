@@ -76,6 +76,7 @@ class MainActivity : Activity() {
                     }
                 } else {
                     sb.append("補間サービス: 未接続")
+                    if (getSharedPreferences("fi", MODE_PRIVATE).getBoolean("autoStart", false) && !running) startService()
                 }
                 if (::diagView.isInitialized) diagView.text = sb.toString()
                 updateOverlay()
@@ -324,7 +325,7 @@ class MainActivity : Activity() {
         }
         val args = Shizuku.UserServiceArgs(
             ComponentName(packageName, FiService::class.java.name)
-        ).daemon(false).processNameSuffix("fi").debuggable(false).version(1)
+        ).daemon(false).processNameSuffix("fi").debuggable(false).version(2)
         Shizuku.bindUserService(args, conn)
         running = true
         toggleBtn.text = "停止"
@@ -335,7 +336,7 @@ class MainActivity : Activity() {
         try { service?.destroy() } catch (_: Exception) {}
         val args = Shizuku.UserServiceArgs(
             ComponentName(packageName, FiService::class.java.name)
-        ).daemon(false).processNameSuffix("fi").debuggable(false).version(1)
+        ).daemon(false).processNameSuffix("fi").debuggable(false).version(2)
         try { Shizuku.unbindUserService(args, conn, true) } catch (_: Exception) {}
         service = null
         running = false

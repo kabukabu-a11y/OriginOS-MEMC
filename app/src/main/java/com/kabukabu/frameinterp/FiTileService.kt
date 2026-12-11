@@ -46,7 +46,7 @@ class FiTileService : TileService() {
             return
         }
         val args = Shizuku.UserServiceArgs(ComponentName(packageName, FiService::class.java.name))
-            .daemon(false).processNameSuffix("fi").debuggable(false).version(1)
+            .daemon(false).processNameSuffix("fi").debuggable(false).version(2)
         if (active) {
             try { Shizuku.unbindUserService(args, conn, true) } catch (_: Exception) {}
             Rms.release()
