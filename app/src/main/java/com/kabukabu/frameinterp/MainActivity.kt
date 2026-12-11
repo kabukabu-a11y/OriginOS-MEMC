@@ -78,6 +78,8 @@ class MainActivity : Activity() {
                     sb.append("補間サービス: 未接続")
                 }
                 if (::diagView.isInitialized) diagView.text = sb.toString()
+                updateOverlay()
+                overlayView?.text = "FI ${Rms.rate().toInt()}Hz" 
                 handler.postDelayed(this, 2000)
             }
         })
@@ -120,6 +122,48 @@ class MainActivity : Activity() {
             }
         }
         root.addView(hzCheck)
+        val prefs0 = getSharedPreferences("fi", MODE_PRIVATE)
+        root.addView(CheckBox(this).apply {
+            text = "超解像（SR）もON"
+            isChecked = prefs0.getBoolean("sr", false)
+            setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean("sr", v).apply(); pushConfig() }
+        })
+        root.addView(CheckBox(this).apply {
+            text = "アプリを開いたら自動開始"
+            isChecked = prefs0.getBoolean("autoStart", false)
+            setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean("autoStart", v).apply() }
+        })
+        root.addView(CheckBox(this).apply {
+            text = "FPSオーバーレイ表示"
+            isChecked = prefs0.getBoolean("overlay", false)
+            setOnCheckedChangeListener { _, v ->
+                prefs0.edit().putBoolean("overlay", v).apply()
+                if (v && !android.provider.Settings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")))
+                }
+                updateOverlay()
+            }
+        })
+        val hotLabel = TextView(this).apply {
+            text = "高温停止: ${prefs0.getInt("hot", 450) / 10}℃"
+            setPadding(0, 16, 0, 0)
+        }
+        root.addView(hotLabel)
+        root.addView(SeekBar(this).apply {
+            max = 10
+            progress = prefs0.getInt("hot", 450) / 10 - 40
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
+                    val hot = (40 + pr) * 10
+                    hotLabel.text = "高温停止: ${40 + pr}℃"
+                    prefs0.edit().putInt("hot", hot).apply()
+                    pushConfig()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
         val hzRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (hz in listOf(60, 90, 120, 144, 165)) {
             hzRow.addView(Button(this).apply {
@@ -155,6 +199,7 @@ class MainActivity : Activity() {
         setContentView(root)
         if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
+        if (getSharedPreferences("fi", MODE_PRIVATE).getBoolean("autoStart", false) && !running) startService()
     }
 
     private fun render() {
@@ -172,6 +217,10 @@ class MainActivity : Activity() {
             texts.addView(TextView(this).apply { text = e.label; textSize = 17f })
             texts.addView(TextView(this).apply { text = "${e.src} → ${e.dst} fps"; setTextColor(Color.GRAY) })
             row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            texts.setOnClickListener {
+                val li = packageManager.getLaunchIntentForPackage(e.pkg)
+                if (li != null) startActivity(li)
+            }
             row.addView(Button(this).apply {
                 text = "モード"
                 setOnClickListener { pickMode(e) }
@@ -188,6 +237,35 @@ class MainActivity : Activity() {
                 setPadding(0, 32, 0, 0)
             })
         }
+    }
+
+    private var overlayView: TextView? = null
+
+    private fun updateOverlay() {
+        val wm = getSystemService(android.view.WindowManager::class.java)
+        val want = getSharedPreferences("fi", MODE_PRIVATE).getBoolean("overlay", false) &&
+            android.provider.Settings.canDrawOverlays(this)
+        if (!want) {
+            overlayView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+            overlayView = null
+            return
+        }
+        if (overlayView != null) return
+        val tv = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0x66000000)
+            setPadding(16, 8, 16, 8)
+            textSize = 13f
+            text = "FI"
+        }
+        val lp = android.view.WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 120 }
+        try { wm.addView(tv, lp); overlayView = tv } catch (_: Exception) {}
     }
 
     private fun pickMode(e: Entry) {
@@ -269,7 +347,7 @@ class MainActivity : Activity() {
         val s = service ?: return
         val arr = JSONArray()
         for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst))
-        try { s.configure(JSONObject().put("games", arr).put("hzLock", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)).toString()) } catch (_: Exception) {}
+        try { s.configure(JSONObject().put("games", arr).put("hzLock", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)).put("sr", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("sr", false)).put("hot", getSharedPreferences("fi", MODE_PRIVATE).getInt("hot", 450)).toString()) } catch (_: Exception) {}
     }
 
     private fun save() {

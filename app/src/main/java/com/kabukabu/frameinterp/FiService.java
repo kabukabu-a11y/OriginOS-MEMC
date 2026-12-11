@@ -26,6 +26,8 @@ public class FiService extends IFiService.Stub {
     private volatile int pid, src, dst, temp;
     private volatile boolean paused;
     private volatile boolean hzLock = true;
+    private volatile boolean srOn = false;
+    private volatile int hotLimit = 450;
 
     public FiService() {}
     public FiService(Context ctx) {}
@@ -41,6 +43,8 @@ public class FiService extends IFiService.Stub {
             }
             games = g;
             hzLock = o.optBoolean("hzLock", true);
+            srOn = o.optBoolean("sr", false);
+            hotLimit = o.optInt("hot", 450);
             pid = 0;
             if (loop == null) { loop = new Thread(this::run, "fi-loop"); loop.start(); }
         } catch (Exception ignored) {}
@@ -91,11 +95,13 @@ public class FiService extends IFiService.Stub {
         put("system", "gamecube_frame_interpolation", fiValue());
         put("global", "gpu_memc_frame_rate", gpuValue());
         if (hzLock) Rms.vote(dst);
+        if (srOn) { put("system", "vivo_sr_status", "2"); put("global", "vsr_value_from_gamecube", "1"); }
     }
     private void fiOff() {
         put("system", "gamecube_frame_interpolation", "0:-1:" + pid + ":0:0");
         put("global", "gpu_memc_frame_rate", pkg + "_0_" + pid + "_0_-1_-1_-1");
         Rms.release();
+        put("system", "vivo_sr_status", "0"); put("global", "vsr_value_from_gamecube", "0");
     }
 
     private int readTemp() {
@@ -138,13 +144,13 @@ public class FiService extends IFiService.Stub {
                 }
                 if (paused) {
                     temp = readTemp();
-                    if (temp > 0 && temp <= 420) { paused = false; n = 0; fiOn(); }
+                    if (temp > 0 && temp <= hotLimit - 30) { paused = false; n = 0; fiOn(); }
                     else { Thread.sleep(5000); continue; }
                 }
                 n++;
                 if (n % 10 == 1) {
                     temp = readTemp();
-                    if (temp >= 450) { paused = true; fiOff(); Thread.sleep(5000); continue; }
+                    if (temp >= hotLimit) { paused = true; fiOff(); Thread.sleep(5000); continue; }
                     if (pidof(pkg) != pid) { pid = 0; continue; }
                     if (!gpuValue().equals(get("global", "gpu_memc_frame_rate"))) fiOn();
                 }
