@@ -25,6 +25,7 @@ public class FiService extends IFiService.Stub {
     private volatile String pkg = "";
     private volatile int pid, src, dst, temp;
     private volatile boolean paused;
+    private volatile boolean hzLock = true;
 
     public FiService() {}
     public FiService(Context ctx) {}
@@ -39,6 +40,7 @@ public class FiService extends IFiService.Stub {
                 g.add(new Game(e.getString("pkg"), e.getInt("src"), e.getInt("dst")));
             }
             games = g;
+            hzLock = o.optBoolean("hzLock", true);
             pid = 0;
             if (loop == null) { loop = new Thread(this::run, "fi-loop"); loop.start(); }
         } catch (Exception ignored) {}
@@ -48,6 +50,7 @@ public class FiService extends IFiService.Stub {
         stop = true;
         if (loop != null) loop.interrupt();
         offAll();
+        Rms.release();
         System.exit(0);
     }
 
@@ -87,10 +90,12 @@ public class FiService extends IFiService.Stub {
     private void fiOn() {
         put("system", "gamecube_frame_interpolation", fiValue());
         put("global", "gpu_memc_frame_rate", gpuValue());
+        if (hzLock) Rms.vote(dst);
     }
     private void fiOff() {
         put("system", "gamecube_frame_interpolation", "0:-1:" + pid + ":0:0");
         put("global", "gpu_memc_frame_rate", pkg + "_0_" + pid + "_0_-1_-1_-1");
+        Rms.release();
     }
 
     private int readTemp() {
@@ -127,7 +132,7 @@ public class FiService extends IFiService.Stub {
                         if (g.pkg.equals(cur)) { pick = g; pickPid = p; break; }
                         if (pick == null) { pick = g; pickPid = p; }
                     }
-                    if (pick == null) { Thread.sleep(3000); continue; }
+                    if (pick == null) { Rms.release(); Thread.sleep(3000); continue; }
                     pkg = pick.pkg; src = pick.src; dst = pick.dst; pid = pickPid; n = 0;
                     fiOn();
                 }

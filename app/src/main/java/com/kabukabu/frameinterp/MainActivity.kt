@@ -56,6 +56,28 @@ class MainActivity : Activity() {
             text = "アプリを追加"
             setOnClickListener { pickApp() }
         })
+        val hzCheck = CheckBox(this).apply {
+            text = "補間中はリフレッシュレートも固定（vivo HiHz統合）"
+            isChecked = getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)
+            setOnCheckedChangeListener { _, v ->
+                getSharedPreferences("fi", MODE_PRIVATE).edit().putBoolean("hzLock", v).apply()
+                pushConfig()
+            }
+        }
+        root.addView(hzCheck)
+        val hzRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (hz in listOf(60, 90, 120, 144, 165)) {
+            hzRow.addView(Button(this).apply {
+                text = "$hz"
+                setOnClickListener { statusView.text = if (Rms.vote(hz)) "${hz}Hz固定中" else "rmsに接続できない" }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        hzRow.addView(Button(this).apply {
+            text = "解除"
+            setOnClickListener { Rms.release(); statusView.text = "Hz固定を解除" }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(TextView(this).apply { text = "手動Hz固定"; setPadding(0, 24, 0, 0) })
+        root.addView(hzRow)
         val scroll = ScrollView(this)
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(listBox)
@@ -176,7 +198,7 @@ class MainActivity : Activity() {
         val s = service ?: return
         val arr = JSONArray()
         for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst))
-        try { s.configure(JSONObject().put("games", arr).toString()) } catch (_: Exception) {}
+        try { s.configure(JSONObject().put("games", arr).put("hzLock", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)).toString()) } catch (_: Exception) {}
     }
 
     private fun save() {
