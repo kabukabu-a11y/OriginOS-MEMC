@@ -12,7 +12,7 @@ final class Rms {
     private static final int TX_RELEASE = 24, TX_GET = 26, TX_ACQUIRE_V2 = 31;
     static final long HANDLE = 900101;
     private static final int FLAGS = 14;
-    private static final int PRIORITY = -1;
+    private static final int PRIORITY = -50; // below vivo HiHz (-1) so both can coexist
     private static long current = HANDLE;
 
     private Rms() {}
