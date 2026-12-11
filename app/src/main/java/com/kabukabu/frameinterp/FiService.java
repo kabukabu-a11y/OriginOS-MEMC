@@ -1,0 +1,155 @@
+package com.kabukabu.frameinterp;
+
+import android.content.Context;
+import android.os.RemoteException;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Runs in Shizuku shell process. Watches for configured games and keeps
+ *  vivo GameCube frame interpolation settings written while they run. */
+public class FiService extends IFiService.Stub {
+
+    static final class Game {
+        final String pkg; final int src, dst;
+        Game(String p, int s, int d) { pkg = p; src = s; dst = d; }
+    }
+
+    private volatile List<Game> games = new ArrayList<>();
+    private volatile boolean stop;
+    private Thread loop;
+    private volatile String pkg = "";
+    private volatile int pid, src, dst, temp;
+    private volatile boolean paused;
+
+    public FiService() {}
+    public FiService(Context ctx) {}
+
+    @Override public synchronized void configure(String json) throws RemoteException {
+        try {
+            JSONObject o = new JSONObject(json);
+            List<Game> g = new ArrayList<>();
+            JSONArray a = o.getJSONArray("games");
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject e = a.getJSONObject(i);
+                g.add(new Game(e.getString("pkg"), e.getInt("src"), e.getInt("dst")));
+            }
+            games = g;
+            pid = 0;
+            if (loop == null) { loop = new Thread(this::run, "fi-loop"); loop.start(); }
+        } catch (Exception ignored) {}
+    }
+
+    @Override public void destroy() throws RemoteException {
+        stop = true;
+        if (loop != null) loop.interrupt();
+        offAll();
+        System.exit(0);
+    }
+
+    @Override public String status() throws RemoteException {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("game", pkg); o.put("pid", pid);
+            o.put("src", src); o.put("dst", dst);
+            o.put("paused", paused); o.put("battery", temp);
+            o.put("fi", get("system", "gamecube_frame_interpolation"));
+            o.put("gpu", get("global", "gpu_memc_frame_rate"));
+            return o.toString();
+        } catch (Exception e) { return "{}"; }
+    }
+
+    // settings via shell commands (this process runs as shell uid)
+    static String exec(String... cmd) {
+        try {
+            Process p = Runtime.getRuntime().exec(cmd);
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+                String l; while ((l = r.readLine()) != null) sb.append(l);
+            }
+            p.waitFor();
+            return sb.toString().trim();
+        } catch (Exception e) { return ""; }
+    }
+    static String get(String ns, String key) { return exec("settings", "get", ns, key); }
+    static void put(String ns, String key, String val) { exec("settings", "put", ns, key, val); }
+
+    static void offAll() {
+        put("system", "gamecube_frame_interpolation", "0:-1:0:0:0");
+        put("global", "gpu_memc_frame_rate", "x_0_0_0_-1_-1_-1");
+    }
+    private String fiValue() { return "1:3:" + pid + ":" + src + ":" + dst; }
+    private String gpuValue() { return pkg + "_0_" + pid + "_1_30_" + src + "_" + dst; }
+    private void fiOn() {
+        put("system", "gamecube_frame_interpolation", fiValue());
+        put("global", "gpu_memc_frame_rate", gpuValue());
+    }
+    private void fiOff() {
+        put("system", "gamecube_frame_interpolation", "0:-1:" + pid + ":0:0");
+        put("global", "gpu_memc_frame_rate", pkg + "_0_" + pid + "_0_-1_-1_-1");
+    }
+
+    private int readTemp() {
+        try (BufferedReader r = new BufferedReader(new FileReader("/sys/class/power_supply/battery/temp"))) {
+            return Integer.parseInt(r.readLine().trim());
+        } catch (Exception e) { return 0; }
+    }
+
+    private int pidof(String name) {
+        File[] dirs = new File("/proc").listFiles();
+        if (dirs == null) return 0;
+        for (File d : dirs) {
+            String n = d.getName();
+            if (!n.chars().allMatch(Character::isDigit)) continue;
+            try (BufferedReader r = new BufferedReader(new FileReader(new File(d, "cmdline")))) {
+                String c = r.readLine();
+                if (c != null && c.split("\0")[0].equals(name)) return Integer.parseInt(n);
+            } catch (Exception ignored) {}
+        }
+        return 0;
+    }
+
+    private void run() {
+        int n = 0;
+        while (!stop) {
+            try {
+                if (pid == 0 || !new File("/proc/" + pid).isDirectory()) {
+                    pid = 0; pkg = "";
+                    String cur = get("secure", "current_game_package");
+                    Game pick = null; int pickPid = 0;
+                    for (Game g : games) {
+                        int p = pidof(g.pkg);
+                        if (p == 0) continue;
+                        if (g.pkg.equals(cur)) { pick = g; pickPid = p; break; }
+                        if (pick == null) { pick = g; pickPid = p; }
+                    }
+                    if (pick == null) { Thread.sleep(3000); continue; }
+                    pkg = pick.pkg; src = pick.src; dst = pick.dst; pid = pickPid; n = 0;
+                    fiOn();
+                }
+                if (paused) {
+                    temp = readTemp();
+                    if (temp > 0 && temp <= 420) { paused = false; n = 0; fiOn(); }
+                    else { Thread.sleep(5000); continue; }
+                }
+                n++;
+                if (n % 10 == 1) {
+                    temp = readTemp();
+                    if (temp >= 450) { paused = true; fiOff(); Thread.sleep(5000); continue; }
+                    if (pidof(pkg) != pid) { pid = 0; continue; }
+                    if (!gpuValue().equals(get("global", "gpu_memc_frame_rate"))) fiOn();
+                }
+                if (!fiValue().equals(get("system", "gamecube_frame_interpolation"))) fiOn();
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Throwable ignored) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+            }
+        }
+    }
+}

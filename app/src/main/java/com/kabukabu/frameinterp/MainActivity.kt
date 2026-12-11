@@ -1,0 +1,196 @@
+package com.kabukabu.frameinterp
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Bundle
+import android.os.IBinder
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.*
+import org.json.JSONArray
+import org.json.JSONObject
+import rikka.shizuku.Shizuku
+
+class MainActivity : Activity() {
+
+    data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int)
+
+    private val modes = listOf(30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 165)
+    private val entries = mutableListOf<Entry>()
+    private var service: IFiService? = null
+    private lateinit var listBox: LinearLayout
+    private lateinit var statusView: TextView
+    private lateinit var toggleBtn: Button
+    private var running = false
+
+    private val conn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            service = IFiService.Stub.asInterface(binder)
+            pushConfig()
+            statusView.text = "稼働中"
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { service = null }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        load()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 64, 48, 48)
+        }
+        root.addView(TextView(this).apply { text = "フレーム補間"; textSize = 26f })
+        statusView = TextView(this).apply { text = "停止中（Shizuku必須）"; setPadding(0, 16, 0, 16) }
+        root.addView(statusView)
+        toggleBtn = Button(this).apply {
+            text = "開始"
+            setOnClickListener { if (running) stopService() else startService() }
+        }
+        root.addView(toggleBtn)
+        root.addView(Button(this).apply {
+            text = "アプリを追加"
+            setOnClickListener { pickApp() }
+        })
+        val scroll = ScrollView(this)
+        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(listBox)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        render()
+    }
+
+    private fun render() {
+        listBox.removeAllViews()
+        for (e in entries) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 20, 0, 20)
+            }
+            val icon = ImageView(this)
+            try { icon.setImageDrawable(packageManager.getApplicationIcon(e.pkg)) } catch (_: Exception) {}
+            row.addView(icon, LinearLayout.LayoutParams(96, 96))
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 0, 0, 0) }
+            texts.addView(TextView(this).apply { text = e.label; textSize = 17f })
+            texts.addView(TextView(this).apply { text = "${e.src} → ${e.dst} fps"; setTextColor(Color.GRAY) })
+            row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(Button(this).apply {
+                text = "モード"
+                setOnClickListener { pickMode(e) }
+            })
+            row.addView(Button(this).apply {
+                text = "削除"
+                setOnClickListener { entries.remove(e); save(); render(); pushConfig() }
+            })
+            listBox.addView(row)
+        }
+        if (entries.isEmpty()) {
+            listBox.addView(TextView(this).apply {
+                text = "「アプリを追加」から対象を選んでね"
+                setPadding(0, 32, 0, 0)
+            })
+        }
+    }
+
+    private fun pickMode(e: Entry) {
+        val labels = modes.map { "${it.first} → ${it.second} fps" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(e.label)
+            .setItems(labels) { _, i ->
+                e.src = modes[i].first; e.dst = modes[i].second
+                save(); render(); pushConfig()
+            }.show()
+    }
+
+    private fun pickApp() {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+        val labels = apps.map { it.second }.toTypedArray()
+        val search = EditText(this).apply { hint = "検索" }
+        val list = ListView(this)
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels.toMutableList())
+        list.adapter = adapter
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(search)
+            addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1200))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("アプリを選択").setView(box).create()
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { adapter.filter.filter(s) }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        list.setOnItemClickListener { _, _, pos, _ ->
+            val label = adapter.getItem(pos)
+            val app = apps.first { it.second == label }
+            if (entries.none { it.pkg == app.first }) {
+                entries.add(Entry(app.first, app.second, 60, 120))
+                save(); render(); pushConfig()
+            }
+            dialog.dismiss()
+        }
+        dialog.show()
+    }
+
+    private fun startService() {
+        if (!Shizuku.pingBinder()) {
+            statusView.text = "Shizukuが起動してない。先にShizukuを起動してね"
+            return
+        }
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            Shizuku.requestPermission(1)
+            statusView.text = "Shizukuの許可を出したら、もう一度「開始」を押してね"
+            return
+        }
+        val args = Shizuku.UserServiceArgs(
+            ComponentName(packageName, FiService::class.java.name)
+        ).daemon(false).processNameSuffix("fi").debuggable(false).version(1)
+        Shizuku.bindUserService(args, conn)
+        running = true
+        toggleBtn.text = "停止"
+        statusView.text = "接続中…"
+    }
+
+    private fun stopService() {
+        try { service?.destroy() } catch (_: Exception) {}
+        val args = Shizuku.UserServiceArgs(
+            ComponentName(packageName, FiService::class.java.name)
+        ).daemon(false).processNameSuffix("fi").debuggable(false).version(1)
+        try { Shizuku.unbindUserService(args, conn, true) } catch (_: Exception) {}
+        service = null
+        running = false
+        toggleBtn.text = "開始"
+        statusView.text = "停止中"
+    }
+
+    private fun pushConfig() {
+        val s = service ?: return
+        val arr = JSONArray()
+        for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst))
+        try { s.configure(JSONObject().put("games", arr).toString()) } catch (_: Exception) {}
+    }
+
+    private fun save() {
+        val arr = JSONArray()
+        for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("label", e.label).put("src", e.src).put("dst", e.dst))
+        getSharedPreferences("fi", MODE_PRIVATE).edit().putString("entries", arr.toString()).apply()
+    }
+
+    private fun load() {
+        val raw = getSharedPreferences("fi", MODE_PRIVATE).getString("entries", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            entries.add(Entry(o.getString("pkg"), o.getString("label"), o.getInt("src"), o.getInt("dst")))
+        }
+    }
+}
