@@ -27,6 +27,40 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var toggleBtn: Button
     private var running = false
+    private lateinit var diagView: TextView
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun pushConfigDelayed() {
+        handler.postDelayed({ pushConfig() }, 1500)
+    }
+
+    private fun startPolling() {
+        handler.post(object : Runnable {
+            override fun run() {
+                val sb = StringBuilder()
+                sb.append("現在のHz: ").append(Rms.rate()).append("\n")
+                sb.append("Shizuku: ").append(if (rikka.shizuku.Shizuku.pingBinder()) "起動中" else "停止").append("\n")
+                val s2 = service
+                if (s2 != null) {
+                    try {
+                        val o = org.json.JSONObject(s2.status())
+                        sb.append("対象: ").append(o.optString("game")).append(" pid=").append(o.optInt("pid"))
+                        sb.append(" ").append(o.optInt("src")).append("→").append(o.optInt("dst")).append("\n")
+                        sb.append("fi=").append(o.optString("fi")).append("\n")
+                        sb.append("gpu=").append(o.optString("gpu")).append("\n")
+                        sb.append("電池温度: ").append(o.optInt("battery") / 10.0).append("℃")
+                        if (o.optBoolean("paused")) sb.append("（高温停止中）")
+                    } catch (e: Exception) {
+                        sb.append("サービス応答なし: ").append(e.message)
+                    }
+                } else {
+                    sb.append("補間サービス: 未接続")
+                }
+                if (::diagView.isInitialized) diagView.text = sb.toString()
+                handler.postDelayed(this, 2000)
+            }
+        })
+    }
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -78,6 +112,21 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(TextView(this).apply { text = "手動Hz固定"; setPadding(0, 24, 0, 0) })
         root.addView(hzRow)
+        root.addView(Button(this).apply {
+            text = "元に戻す（Hz固定・補間を全部解除）"
+            setOnClickListener {
+                Rms.release()
+                val s2 = service
+                if (s2 != null) {
+                    try { s2.configure("{\"games\":[]}") } catch (_: Exception) {}
+                    pushConfigDelayed()
+                }
+                statusView.text = "解除した（現在のHz: ${Rms.rate()}）"
+            }
+        })
+        diagView = TextView(this).apply { setPadding(0, 24, 0, 0); textSize = 13f }
+        root.addView(diagView)
+        startPolling()
         val scroll = ScrollView(this)
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(listBox)
