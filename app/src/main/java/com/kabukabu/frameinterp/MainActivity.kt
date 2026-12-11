@@ -192,11 +192,11 @@ class MainActivity : Activity() {
         diagView = TextView(this).apply { setPadding(0, 24, 0, 0); textSize = 13f }
         root.addView(diagView)
         startPolling()
-        val scroll = ScrollView(this)
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(listBox)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
+        root.addView(listBox)
+        val pageScroll = ScrollView(this)
+        pageScroll.addView(root)
+        setContentView(pageScroll)
         if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
         if (getSharedPreferences("fi", MODE_PRIVATE).getBoolean("autoStart", false) && !running) startService()
