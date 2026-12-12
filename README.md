@@ -6,7 +6,7 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 
 ## Features
 
-- Per-app interpolation modes: 30→60 / 45→90 / 48→144 / 55→165 / 60→120 / 60→165 fps
+- Per-app interpolation modes: 30→60 / 45→90 / 48→144 / 55→165 / 60→120 / 60→165 fps, plus experimental 60→185 (unconfirmed)
 - Refresh-rate lock during interpolation (coexists with vivo HiHz)
 - Super-resolution (SR) toggle
 - Stock OriginOS island notification when interpolation / Hz lock engages (auto-hides)
@@ -17,6 +17,7 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 ## Requirements
 
 - vivo / iQOO device running OriginOS with MEMC support
+- Tested on iQOO Pad Ultra
 - [Shizuku](https://shizuku.rikka.app/) running
 
 ## Notes
@@ -37,7 +38,7 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 
 ## 機能
 
-- アプリごとに補間モードを選択（30→60 / 45→90 / 48→144 / 55→165 / 60→120 / 60→165）
+- アプリごとに補間モードを選択（30→60 / 45→90 / 48→144 / 55→165 / 60→120 / 60→165、60→185は未確認）
 - 補間中のリフレッシュレート固定（vivo HiHz と共存可能）
 - 超解像（SR）トグル
 - 補間・Hz固定の開始時に純正の島へ一瞬表示（自動で消える）
@@ -48,6 +49,7 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 ## 必要なもの
 
 - vivo / iQOO 端末（OriginOS、フレーム補間対応機種）
+- iQOO Pad Ultra で動作確認済み
 - [Shizuku](https://shizuku.rikka.app/) が起動していること
 
 ## 注意

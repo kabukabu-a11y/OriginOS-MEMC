@@ -20,7 +20,7 @@ class MainActivity : Activity() {
 
     data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int)
 
-    private val modes = listOf(30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 165)
+    private val modes = listOf(30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 165, 60 to 185)
     private val entries = mutableListOf<Entry>()
     private var service: IFiService? = null
     private lateinit var listBox: LinearLayout
@@ -288,7 +288,7 @@ class MainActivity : Activity() {
     }
 
     private fun pickMode(e: Entry) {
-        val labels = modes.map { "${it.first} → ${it.second} fps" }.toTypedArray()
+        val labels = modes.map { "${it.first} → ${it.second} fps" + if (it.second == 185) "（未確認）" else "" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(e.label)
             .setItems(labels) { _, i ->
