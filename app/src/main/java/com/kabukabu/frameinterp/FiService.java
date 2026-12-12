@@ -40,7 +40,9 @@ public class FiService extends IFiService.Stub {
             JSONArray a = o.getJSONArray("games");
             for (int i = 0; i < a.length(); i++) {
                 JSONObject e = a.getJSONObject(i);
-                g.add(new Game(e.getString("pkg"), e.getInt("src"), e.getInt("dst"), e.optInt("hz", 0)));
+                int dst = e.getInt("dst");
+                if (dst == 185) dst = 180; // 185 mode is 180 internally
+                g.add(new Game(e.getString("pkg"), e.getInt("src"), dst, e.optInt("hz", 0)));
             }
             games = g;
             hzLock = o.optBoolean("hzLock", true);
