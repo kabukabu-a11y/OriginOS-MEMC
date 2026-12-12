@@ -73,17 +73,23 @@ class MainActivity : Activity() {
                         val gpuT = o.optInt("gpuTemp", -1)
                         if (cpuT > 0) sb.append("\nCPU: ").append(cpuT).append("℃")
                         if (gpuT > 0) sb.append(" GPU: ").append(gpuT).append("℃")
+                        val prefs = getSharedPreferences("fi", MODE_PRIVATE)
                         val tempText = buildString {
-                            if (cpuT > 0) append(" CPU ").append(cpuT).append("℃")
-                            if (gpuT > 0) append(" GPU ").append(gpuT).append("℃")
-                            append(" ").append(o.optInt("battery") / 10).append("℃")
+                            if (prefs.getBoolean("showCpuTemp", true) && cpuT > 0)
+                                append(" CPU ").append(cpuT).append("℃")
+                            if (prefs.getBoolean("showGpuTemp", true) && gpuT > 0)
+                                append(" GPU ").append(gpuT).append("℃")
+                            if (prefs.getBoolean("showBattTemp", true))
+                                append(" ").append(o.optInt("battery") / 10).append("℃")
+                            if (prefs.getBoolean("showHz", true))
+                                append(" ").append(Rms.rate().toInt()).append("Hz")
                         }
-                        overlayText = when {
-                            fps < 0 -> "FI ${Rms.rate().toInt()}Hz" + tempText
+                        overlayText = (when {
+                            !prefs.getBoolean("showFps", true) || fps < 0 -> "FI"
                             o.optInt("pid") != 0 && o.optInt("src") > 0 ->
-                                "${fps}→${o.optInt("dst")}fps" + tempText
-                            else -> "${fps}fps" + tempText
-                        }
+                                "${fps}→${o.optInt("dst")}fps"
+                            else -> "${fps}fps"
+                        }) + tempText
                         if (o.optBoolean("paused")) sb.append("（高温停止中）")
                         val curPid = o.optInt("pid")
                         if (curPid != 0 && curPid != lastNotifiedPid) {
@@ -169,6 +175,19 @@ class MainActivity : Activity() {
                 updateOverlay()
             }
         })
+        for ((key, label) in listOf(
+            "showFps" to "オーバーレイ: FPS表示",
+            "showCpuTemp" to "オーバーレイ: CPU温度",
+            "showGpuTemp" to "オーバーレイ: GPU温度",
+            "showBattTemp" to "オーバーレイ: 電池温度",
+            "showHz" to "オーバーレイ: リフレッシュレート"
+        )) {
+            root.addView(CheckBox(this).apply {
+                text = label
+                isChecked = prefs0.getBoolean(key, true)
+                setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean(key, v).apply() }
+            })
+        }
         root.addView(CheckBox(this).apply {
             text = "島表示（補間・Hz固定の開始時に一瞬表示）"
             isChecked = prefs0.getBoolean("island", true)
