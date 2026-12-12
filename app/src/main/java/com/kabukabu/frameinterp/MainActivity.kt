@@ -109,7 +109,15 @@ class MainActivity : Activity() {
                 }
                 if (::diagView.isInitialized) diagView.text = sb.toString()
                 updateOverlay()
-                overlayView?.text = overlayText
+                overlayView?.let { tv ->
+                    if (tv.text != overlayText) {
+                        tv.text = overlayText
+                        try {
+                            getSystemService(android.view.WindowManager::class.java)
+                                .updateViewLayout(tv, tv.layoutParams)
+                        } catch (_: Exception) {}
+                    }
+                }
                 handler.postDelayed(this, 2000)
             }
         })
@@ -225,6 +233,8 @@ class MainActivity : Activity() {
             hzRow.addView(Button(this).apply {
                 text = "$hz"
                 setOnClickListener {
+                    getSharedPreferences("fi", MODE_PRIVATE).edit().putInt("manualHz", hz).apply()
+                    pushConfig()
                     if (Rms.vote(hz)) { statusView.text = "${hz}Hz固定中"; showIsland("${hz}Hz", "Hz固定") }
                     else statusView.text = "rmsに接続できない"
                 }
@@ -232,7 +242,10 @@ class MainActivity : Activity() {
         }
         hzRow.addView(Button(this).apply {
             text = "解除"
-            setOnClickListener { Rms.release(); statusView.text = "Hz固定を解除" }
+            setOnClickListener {
+                getSharedPreferences("fi", MODE_PRIVATE).edit().putInt("manualHz", 0).apply()
+                pushConfig(); Rms.release(); statusView.text = "Hz固定を解除"
+            }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(TextView(this).apply { text = "手動Hz固定"; setPadding(0, 24, 0, 0) })
         root.addView(hzRow)
@@ -330,6 +343,7 @@ class MainActivity : Activity() {
             setBackgroundColor(0x66000000)
             setPadding(16, 8, 16, 8)
             textSize = 13f
+            maxLines = 1
             text = "FI"
         }
         val lp = android.view.WindowManager.LayoutParams(
@@ -449,7 +463,7 @@ class MainActivity : Activity() {
         val s = service ?: return
         val arr = JSONArray()
         for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst).put("hz", e.hz))
-        try { s.configure(JSONObject().put("games", arr).put("hzLock", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)).put("sr", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("sr", false)).put("hot", getSharedPreferences("fi", MODE_PRIVATE).getInt("hot", 450)).toString()) } catch (_: Exception) {}
+        try { s.configure(JSONObject().put("games", arr).put("hzLock", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)).put("sr", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("sr", false)).put("hot", getSharedPreferences("fi", MODE_PRIVATE).getInt("hot", 450)).put("manualHz", getSharedPreferences("fi", MODE_PRIVATE).getInt("manualHz", 0)).toString()) } catch (_: Exception) {}
     }
 
     private fun save() {

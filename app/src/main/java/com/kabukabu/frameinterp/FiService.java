@@ -28,6 +28,7 @@ public class FiService extends IFiService.Stub {
     private volatile boolean hzLock = true;
     private volatile boolean srOn = false;
     private volatile int hotLimit = 450;
+    private volatile int manualHz = 0;
 
     public FiService() {}
     public FiService(Context ctx) {}
@@ -45,6 +46,7 @@ public class FiService extends IFiService.Stub {
             hzLock = o.optBoolean("hzLock", true);
             srOn = o.optBoolean("sr", false);
             hotLimit = o.optInt("hot", 450);
+            manualHz = o.optInt("manualHz", 0);
             pid = 0;
             if (loop == null) { loop = new Thread(this::run, "fi-loop"); loop.start(); }
         } catch (Exception ignored) {}
@@ -223,7 +225,7 @@ public class FiService extends IFiService.Stub {
                         if (p == 0) continue;
                         pick = g; pickPid = p; break;
                     }
-                    if (pick == null) { Rms.release(); Thread.sleep(3000); continue; }
+                    if (pick == null) { if (manualHz > 0) Rms.vote(manualHz); else Rms.release(); Thread.sleep(3000); continue; }
                     pkg = pick.pkg; src = pick.src; dst = pick.dst; hz = pick.hz; pid = pickPid; n = 0;
                     fiOn();
                 }
