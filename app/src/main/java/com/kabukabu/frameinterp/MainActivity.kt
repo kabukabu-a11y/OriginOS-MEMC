@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private var running = false
     private var lastNotifiedPid = 0
     private var overlayText = "FI"
+    private var selectedAppActive = false
 
     private fun notifyFi(label: String, src: Int, dst: Int) {
         val nm = getSystemService(android.app.NotificationManager::class.java)
@@ -100,6 +101,7 @@ class MainActivity : Activity() {
                             showIsland("${o.optInt("src")}→${o.optInt("dst")}", "フレーム補間")
                         }
                         if (curPid == 0) lastNotifiedPid = 0
+                        selectedAppActive = curPid != 0
                     } catch (e: Exception) {
                         sb.append("サービス応答なし: ").append(e.message)
                     }
@@ -181,6 +183,13 @@ class MainActivity : Activity() {
                         android.net.Uri.parse("package:$packageName")))
                 }
                 updateOverlay()
+            }
+        })
+        root.addView(CheckBox(this).apply {
+            text = "オーバーレイ: 選択したアプリでのみ表示"
+            isChecked = prefs0.getBoolean("overlayOnlySelected", false)
+            setOnCheckedChangeListener { _, v ->
+                prefs0.edit().putBoolean("overlayOnlySelected", v).apply(); updateOverlay()
             }
         })
         for ((key, label) in listOf(
@@ -330,8 +339,10 @@ class MainActivity : Activity() {
 
     private fun updateOverlay() {
         val wm = getSystemService(android.view.WindowManager::class.java)
-        val want = getSharedPreferences("fi", MODE_PRIVATE).getBoolean("overlay", false) &&
-            android.provider.Settings.canDrawOverlays(this)
+        val prefs = getSharedPreferences("fi", MODE_PRIVATE)
+        val want = prefs.getBoolean("overlay", false) &&
+            android.provider.Settings.canDrawOverlays(this) &&
+            (!prefs.getBoolean("overlayOnlySelected", false) || selectedAppActive)
         if (!want) {
             overlayView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
             overlayView = null
