@@ -1,0 +1,37 @@
+name: Issue auto reply
+on:
+  issues:
+    types: [opened]
+permissions:
+  issues: write
+jobs:
+  reply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const body = [
+              '報告ありがとうございます。内容を確認します。',
+              '',
+              '確認を早くするため、まだの場合は次を追記してください：',
+              '- 端末名とOSバージョン',
+              '- アプリのバージョン',
+              '- 対象アプリとモード（例: 60→120）',
+              '- アプリ内の「診断情報コピー」の内容（個人情報は含めないでください）',
+              '',
+              'よくある対策：',
+              '- Shizukuが起動しているか確認し、アプリを開き直す',
+              '- vivo HiHz / SolCubeのフレーム補間がONだと競合するので止める',
+              '- バックグラウンド自動動作と電池最適化の除外を許可する',
+              '- 効かない場合は端末再起動後に再試行',
+              '',
+              '---',
+              'Thanks for the report. Please add your device, OS version, app version, target app/mode, and the in-app diagnostics (no personal info) if not included.',
+            ].join('\n');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });

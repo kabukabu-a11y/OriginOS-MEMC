@@ -1,0 +1,26 @@
+name: バグ報告 / Bug report
+description: 動かない・表示が崩れるなどの報告
+labels: ["bug"]
+body:
+  - type: input
+    id: device
+    attributes: { label: 端末名 / Device, placeholder: "例: iQOO Pad Ultra" }
+    validations: { required: true }
+  - type: input
+    id: os
+    attributes: { label: OSバージョン / OS version, placeholder: "例: OriginOS 7" }
+    validations: { required: true }
+  - type: input
+    id: appver
+    attributes: { label: アプリのバージョン / App version, placeholder: "例: v1.10.1" }
+    validations: { required: true }
+  - type: input
+    id: target
+    attributes: { label: 対象アプリとモード / Target app and mode, placeholder: "例: 原神 45→90" }
+  - type: textarea
+    id: what
+    attributes: { label: 何が起きたか / What happened }
+    validations: { required: true }
+  - type: textarea
+    id: diag
+    attributes: { label: 診断情報（アプリ内の診断コピーを貼ってください。個人情報は含めないでください） / Diagnostics (paste from the app; no personal info) }

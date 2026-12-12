@@ -1,0 +1,11 @@
+name: 要望 / Feature request
+description: 追加してほしい機能
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: ほしい機能 / What you want }
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes: { label: 理由・用途 / Why }
