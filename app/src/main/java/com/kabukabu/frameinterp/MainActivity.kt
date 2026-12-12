@@ -197,7 +197,7 @@ class MainActivity : Activity() {
             })
         }
         root.addView(CheckBox(this).apply {
-            text = "島表示（補間・Hz固定の開始時に一瞬表示）"
+            text = "ピル表示（補間・Hz固定の開始時に一瞬表示）"
             isChecked = prefs0.getBoolean("island", true)
             setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean("island", v).apply() }
         })
@@ -358,11 +358,47 @@ class MainActivity : Activity() {
 
     private val islandHide = Runnable { StockIsland.hide(this) }
 
+    private var pillView: TextView? = null
+    private val pillHide = Runnable {
+        pillView?.let {
+            try { getSystemService(android.view.WindowManager::class.java).removeView(it) }
+            catch (_: Exception) {}
+        }
+        pillView = null
+    }
+
+    // Stock island doesn't render for us on this device; use a SolCube-style pill.
     private fun showIsland(title: String, content: String) {
         if (!getSharedPreferences("fi", MODE_PRIVATE).getBoolean("island", true)) return
-        StockIsland.show(this, title, content)
-        handler.removeCallbacks(islandHide)
-        handler.postDelayed(islandHide, 1800)
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            StockIsland.show(this, title, content)
+            handler.removeCallbacks(islandHide)
+            handler.postDelayed(islandHide, 1800)
+            return
+        }
+        val wm = getSystemService(android.view.WindowManager::class.java)
+        val tv = pillView ?: TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setPadding(36, 16, 36, 16)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xE6000000.toInt())
+                cornerRadius = 100f
+            }
+        }.also { pillView = it }
+        tv.text = "$title  $content"
+        val lp = android.view.WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 24 }
+        try {
+            if (tv.parent == null) wm.addView(tv, lp) else wm.updateViewLayout(tv, lp)
+        } catch (_: Exception) {}
+        handler.removeCallbacks(pillHide)
+        handler.postDelayed(pillHide, 1800)
     }
 
     private fun openAutostart() {
