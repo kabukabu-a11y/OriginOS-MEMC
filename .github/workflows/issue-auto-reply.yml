@@ -11,6 +11,18 @@ jobs:
       - uses: actions/github-script@v7
         with:
           script: |
+            const text = ((context.payload.issue.title || '') + ' ' + (context.payload.issue.body || '')).toLowerCase();
+            const tips = [];
+            const has = (...ws) => ws.some(w => text.includes(w));
+            if (has('shizuku', '権限', 'permission')) tips.push('- Shizukuを起動し直し、アプリに権限が付いているか確認してください。ワイヤレスデバッグの再ペアリングが必要な場合があります。');
+            if (has('効かない', 'きかない', '動かない', 'not work', '補間されない', 'fpsが上がらない')) tips.push('- vivo HiHz / SolCubeのフレーム補間がONだと競合します。止めてから再試行してください。', '- MEMCチップ非搭載機（vivo X300/X200無印など）では補間自体が動きません。', '- ゲーム側のfps設定がモードの入力fpsと合っているか確認してください（例: 60→120ならゲーム60fps）。');
+            if (has('hz', 'リフレッシュ', '固定', 'refresh')) tips.push('- 「補間中はリフレッシュレートも固定」を一度OFFにして補間だけ効くか切り分けてください。');
+            if (has('自動起動', 'autostart', 'バックグラウンド', 'background', '止まる', 'kill')) tips.push('- 設定でバックグラウンド自動動作を許可し、電池最適化から除外、最近のアプリでロックしてください。');
+            if (has('熱', '温度', 'thermal', 'hot', '高温')) tips.push('- 高温停止スライダーの温度で補間が一時停止します。診断情報の温度を確認してください。');
+            if (has('表示', '崩れ', 'レイアウト', 'layout', 'ui', '画面')) tips.push('- 表示崩れは端末名・画面サイズ・スクリーンショットがあると直しやすいです。');
+            if (has('タイル', 'tile', 'qs')) tips.push('- QSタイルは編集画面から追加し直すと直る場合があります。');
+            if (has('超解像', 'sr', 'super resolution')) tips.push('- 超解像は対応ゲームでのみ効きます。アプリ別設定が全体設定より優先されます。');
+            if (has('落ちる', 'クラッシュ', 'crash', '起動しない')) tips.push('- アプリのデータを消去して再設定するか、最新版へ更新して再試行してください。');
             const body = [
               '報告ありがとうございます。内容を確認します。',
               '',
@@ -25,6 +37,7 @@ jobs:
               '- vivo HiHz / SolCubeのフレーム補間がONだと競合するので止める',
               '- バックグラウンド自動動作と電池最適化の除外を許可する',
               '- 効かない場合は端末再起動後に再試行',
+              ...(tips.length ? ['', '内容に合わせた対策：', ...tips] : []),
               '',
               '---',
               'Thanks for the report. Please add your device, OS version, app version, target app/mode, and the in-app diagnostics (no personal info) if not included.',
