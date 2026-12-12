@@ -31,7 +31,7 @@ class MainActivity : Activity() {
 
     private fun notifyFi(label: String, src: Int, dst: Int) {
         val nm = getSystemService(android.app.NotificationManager::class.java)
-        nm.createNotificationChannel(android.app.NotificationChannel("fi", "フレーム補間", android.app.NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(android.app.NotificationChannel("fi", "OriginOS-MEMC", android.app.NotificationManager.IMPORTANCE_LOW))
         val n = android.app.Notification.Builder(this, "fi")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("フレーム補間ON")
@@ -69,6 +69,7 @@ class MainActivity : Activity() {
                             val g = o.optString("game")
                             val label = entries.firstOrNull { it.pkg == g }?.label ?: g
                             notifyFi(label, o.optInt("src"), o.optInt("dst"))
+                            showIsland("${o.optInt("src")}→${o.optInt("dst")}")
                         }
                         if (curPid == 0) lastNotifiedPid = 0
                     } catch (e: Exception) {
@@ -102,7 +103,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 64, 48, 48)
         }
-        root.addView(TextView(this).apply { text = "フレーム補間"; textSize = 26f })
+        root.addView(TextView(this).apply { text = "OriginOS-MEMC"; textSize = 26f })
         statusView = TextView(this).apply { text = "停止中（Shizuku必須）"; setPadding(0, 16, 0, 16) }
         root.addView(statusView)
         toggleBtn = Button(this).apply {
@@ -146,6 +147,17 @@ class MainActivity : Activity() {
                 updateOverlay()
             }
         })
+        root.addView(CheckBox(this).apply {
+            text = "島表示（補間・Hz固定の開始時に一瞬表示）"
+            isChecked = prefs0.getBoolean("island", true)
+            setOnCheckedChangeListener { _, v ->
+                prefs0.edit().putBoolean("island", v).apply()
+                if (v && !android.provider.Settings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")))
+                }
+            }
+        })
         val hotLabel = TextView(this).apply {
             text = "高温停止: ${prefs0.getInt("hot", 450) / 10}℃"
             setPadding(0, 16, 0, 0)
@@ -169,7 +181,10 @@ class MainActivity : Activity() {
         for (hz in listOf(60, 90, 120, 144, 165)) {
             hzRow.addView(Button(this).apply {
                 text = "$hz"
-                setOnClickListener { statusView.text = if (Rms.vote(hz)) "${hz}Hz固定中" else "rmsに接続できない" }
+                setOnClickListener {
+                    if (Rms.vote(hz)) { statusView.text = "${hz}Hz固定中"; showIsland("${hz}Hz") }
+                    else statusView.text = "rmsに接続できない"
+                }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         hzRow.addView(Button(this).apply {
@@ -267,6 +282,50 @@ class MainActivity : Activity() {
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 120 }
         try { wm.addView(tv, lp); overlayView = tv } catch (_: Exception) {}
+    }
+
+    private var islandView: TextView? = null
+    private val islandHide = Runnable {
+        val v = islandView ?: return@Runnable
+        v.animate().alpha(0f).translationY(-24f).setDuration(250).withEndAction {
+            try { getSystemService(android.view.WindowManager::class.java).removeView(v) } catch (_: Exception) {}
+            if (islandView === v) islandView = null
+        }.start()
+    }
+
+    private fun showIsland(text: String) {
+        if (!getSharedPreferences("fi", MODE_PRIVATE).getBoolean("island", true)) return
+        if (!android.provider.Settings.canDrawOverlays(this)) return
+        handler.removeCallbacks(islandHide)
+        islandView?.let { try { getSystemService(android.view.WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
+        val dens = resources.displayMetrics.density
+        val bg = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Color.BLACK)
+            cornerRadius = 999f * dens
+        }
+        val tv = TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = bg
+            setPadding((22 * dens).toInt(), (10 * dens).toInt(), (22 * dens).toInt(), (10 * dens).toInt())
+            alpha = 0f
+            translationY = -24f
+        }
+        val lp = android.view.WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (16 * dens).toInt() }
+        try {
+            getSystemService(android.view.WindowManager::class.java).addView(tv, lp)
+            islandView = tv
+            tv.animate().alpha(1f).translationY(0f).setDuration(220).start()
+            handler.postDelayed(islandHide, 1500)
+        } catch (_: Exception) {}
     }
 
     private fun pickMode(e: Entry) {
