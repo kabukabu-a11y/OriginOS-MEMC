@@ -20,7 +20,7 @@ class MainActivity : Activity() {
 
     data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int, var hz: Int = 0)
 
-    private val modes = listOf(0 to 0, 30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 165, 60 to 185)
+    private val modes = listOf(0 to 0, 30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 185)
     private val entries = mutableListOf<Entry>()
     private var service: IFiService? = null
     private lateinit var listBox: LinearLayout
@@ -144,6 +144,7 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply { text = "OriginOS-MEMC"; textSize = 26f })
         statusView = TextView(this).apply { text = "停止中（Shizuku必須）"; setPadding(0, 16, 0, 16) }
         root.addView(statusView)
+        try { startForegroundService(Intent(this, WatchService::class.java)) } catch (_: Exception) {}
         toggleBtn = Button(this).apply {
             text = "開始"
             setOnClickListener { if (running) stopService() else startService() }
