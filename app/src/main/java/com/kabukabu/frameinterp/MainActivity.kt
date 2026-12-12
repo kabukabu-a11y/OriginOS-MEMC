@@ -358,15 +358,19 @@ class MainActivity : Activity() {
         listBox.removeAllViews()
         for (e in entries) {
             val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+                orientation = LinearLayout.VERTICAL
                 setPadding(0, 20, 0, 20)
             }
+            val top = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(top)
             val icon = ImageView(this)
             try { icon.setImageDrawable(packageManager.getApplicationIcon(e.pkg)) } catch (_: Exception) {}
-            row.addView(icon, LinearLayout.LayoutParams(96, 96))
+            top.addView(icon, LinearLayout.LayoutParams(96, 96))
             val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 0, 0, 0) }
-            texts.addView(TextView(this).apply { text = e.label; textSize = 17f })
+            texts.addView(TextView(this).apply { text = e.label; textSize = 17f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             val extra = buildList {
                 if (e.hz > 0) add(tr("${e.hz}Hz固定", "${e.hz}Hz lock"))
                 if (e.sr == 1) add(tr("超解像ON", "SR on")) else if (e.sr == 0) add(tr("超解像OFF", "SR off"))
@@ -376,16 +380,19 @@ class MainActivity : Activity() {
                 text = Config.modeLabel(e.src, e.dst) + extra.joinToString("") { " / $it" }
                 setTextColor(Color.GRAY)
             })
-            row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            top.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             texts.setOnClickListener {
                 packageManager.getLaunchIntentForPackage(e.pkg)?.let { startActivity(it) }
             }
-            row.addView(Button(this).apply { text = tr("モード", "Mode"); setOnClickListener { pickMode(e) } })
-            row.addView(Button(this).apply { text = tr("詳細", "More"); setOnClickListener { pickDetail(e) } })
-            row.addView(Button(this).apply {
+            val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val bw = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            btns.addView(Button(this).apply { text = tr("モード", "Mode"); setOnClickListener { pickMode(e) } }, bw)
+            btns.addView(Button(this).apply { text = tr("詳細", "More"); setOnClickListener { pickDetail(e) } }, bw)
+            btns.addView(Button(this).apply {
                 text = tr("削除", "Remove")
                 setOnClickListener { entries.remove(e); changed() }
-            })
+            }, bw)
+            row.addView(btns)
             listBox.addView(row)
         }
         if (entries.isEmpty()) {
