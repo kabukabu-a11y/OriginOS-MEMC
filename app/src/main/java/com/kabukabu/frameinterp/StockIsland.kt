@@ -19,19 +19,32 @@ object StockIsland {
     fun show(context: Context, title: String, content: String) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "島表示", NotificationManager.IMPORTANCE_LOW).apply {
+            NotificationChannel(CHANNEL, "島表示", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(null, null)
                 enableVibration(false)
             }
         )
         registerScene(context)
-        val icon = Icon.createWithResource(context, R.drawable.ic_notification)
+        val bmp = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.rgb(0, 150, 136)
+        }
+        canvas.drawCircle(48f, 48f, 44f, paint)
+        paint.color = android.graphics.Color.WHITE
+        paint.textSize = 44f
+        paint.textAlign = android.graphics.Paint.Align.CENTER
+        paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        canvas.drawText("M", 48f, 64f, paint)
+        val icon = Icon.createWithBitmap(bmp)
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(content)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(Notification.CATEGORY_STATUS)
             .addExtras(extras(title, content, icon))
             .build()
         try { nm.notify(ID, n) } catch (_: Exception) {}
