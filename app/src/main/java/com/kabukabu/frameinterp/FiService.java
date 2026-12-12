@@ -65,6 +65,8 @@ public class FiService extends IFiService.Stub {
             o.put("src", src); o.put("dst", dst);
             o.put("paused", paused); o.put("battery", temp);
             o.put("fps", readFps());
+            int[] temps = readTemps();
+            o.put("cpuTemp", temps[0]); o.put("gpuTemp", temps[1]);
             o.put("fi", get("system", "gamecube_frame_interpolation"));
             o.put("gpu", get("global", "gpu_memc_frame_rate"));
             return o.toString();
@@ -155,6 +157,30 @@ public class FiService extends IFiService.Stub {
         }
         int frames = best >= 0 ? best : global;
         return frames < 0 ? -1 : (int) Math.round(frames / sec);
+    }
+
+    // CPU/GPU temperatures from thermalservice HAL dump (as in SolCube).
+    private int[] readTemps() {
+        int cpuMax = -1, gpuMax = -1;
+        boolean inHal = false;
+        String dump = exec("dumpsys", "thermalservice");
+        java.util.regex.Pattern pat = java.util.regex.Pattern.compile(
+                "Temperature\\{mValue=([0-9.]+), mType=(\\d+)");
+        for (String line : dump.split("\n")) {
+            if (line.contains("Current temperatures from HAL:")) { inHal = true; continue; }
+            if (!inHal) continue;
+            if (!line.startsWith("\t") && !line.startsWith(" ")) break;
+            java.util.regex.Matcher m = pat.matcher(line);
+            if (!m.find()) continue;
+            try {
+                int deg = Math.round(Float.parseFloat(m.group(1)));
+                int type = Integer.parseInt(m.group(2));
+                if (deg < 1 || deg > 150) continue;
+                if (type == 0) cpuMax = Math.max(cpuMax, deg);
+                else if (type == 1) gpuMax = Math.max(gpuMax, deg);
+            } catch (NumberFormatException ignored) {}
+        }
+        return new int[]{cpuMax, gpuMax};
     }
 
     private String foregroundPkg() {

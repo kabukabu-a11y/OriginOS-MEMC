@@ -69,11 +69,20 @@ class MainActivity : Activity() {
                             if (o.optInt("pid") != 0 && o.optInt("src") > 0)
                                 sb.append(" → ").append(o.optInt("dst"))
                         }
+                        val cpuT = o.optInt("cpuTemp", -1)
+                        val gpuT = o.optInt("gpuTemp", -1)
+                        if (cpuT > 0) sb.append("\nCPU: ").append(cpuT).append("℃")
+                        if (gpuT > 0) sb.append(" GPU: ").append(gpuT).append("℃")
+                        val tempText = buildString {
+                            if (cpuT > 0) append(" CPU ").append(cpuT).append("℃")
+                            if (gpuT > 0) append(" GPU ").append(gpuT).append("℃")
+                            append(" ").append(o.optInt("battery") / 10).append("℃")
+                        }
                         overlayText = when {
-                            fps < 0 -> "FI ${Rms.rate().toInt()}Hz"
+                            fps < 0 -> "FI ${Rms.rate().toInt()}Hz" + tempText
                             o.optInt("pid") != 0 && o.optInt("src") > 0 ->
-                                "${fps}→${o.optInt("dst")}fps"
-                            else -> "${fps}fps"
+                                "${fps}→${o.optInt("dst")}fps" + tempText
+                            else -> "${fps}fps" + tempText
                         }
                         if (o.optBoolean("paused")) sb.append("（高温停止中）")
                         val curPid = o.optInt("pid")
