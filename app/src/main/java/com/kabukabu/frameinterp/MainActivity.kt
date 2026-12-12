@@ -152,6 +152,14 @@ class MainActivity : Activity() {
             isChecked = prefs0.getBoolean("island", true)
             setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean("island", v).apply() }
         })
+        root.addView(TextView(this).apply {
+            text = "自動起動を許可しておくと、再起動後やタスクキル後も復帰しやすくなる"
+            setPadding(0, 16, 0, 0)
+        })
+        root.addView(Button(this).apply {
+            text = "自動起動の設定を開く"
+            setOnClickListener { openAutostart() }
+        })
         val hotLabel = TextView(this).apply {
             text = "高温停止: ${prefs0.getInt("hot", 450) / 10}℃"
             setPadding(0, 16, 0, 0)
@@ -285,6 +293,25 @@ class MainActivity : Activity() {
         StockIsland.show(this, title, content)
         handler.removeCallbacks(islandHide)
         handler.postDelayed(islandHide, 1800)
+    }
+
+    private fun openAutostart() {
+        val screens = listOf(
+            ComponentName("com.vivo.permissionmanager",
+                "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            ComponentName("com.iqoo.secure",
+                "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+            ComponentName("com.iqoo.secure",
+                "com.iqoo.secure.safeguard.PurviewTabActivity")
+        )
+        for (screen in screens) {
+            try {
+                startActivity(Intent().setComponent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (_: Throwable) {}
+        }
+        startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.fromParts("package", packageName, null)))
     }
 
     private fun pickMode(e: Entry) {
