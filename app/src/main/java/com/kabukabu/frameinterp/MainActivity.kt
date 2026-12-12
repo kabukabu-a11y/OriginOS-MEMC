@@ -367,7 +367,6 @@ class MainActivity : Activity() {
         try { wm.addView(tv, lp); overlayView = tv } catch (_: Exception) {}
     }
 
-    private val islandHide = Runnable { StockIsland.hide(this) }
 
     private var pillView: TextView? = null
     private val pillHide = Runnable {
@@ -381,12 +380,7 @@ class MainActivity : Activity() {
     // Stock island doesn't render for us on this device; use a SolCube-style pill.
     private fun showIsland(title: String, content: String) {
         if (!getSharedPreferences("fi", MODE_PRIVATE).getBoolean("island", true)) return
-        if (!android.provider.Settings.canDrawOverlays(this)) {
-            StockIsland.show(this, title, content)
-            handler.removeCallbacks(islandHide)
-            handler.postDelayed(islandHide, 1800)
-            return
-        }
+        if (!android.provider.Settings.canDrawOverlays(this)) return
         val wm = getSystemService(android.view.WindowManager::class.java)
         val tv = pillView ?: TextView(this).apply {
             setTextColor(Color.WHITE)
