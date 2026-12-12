@@ -64,6 +64,7 @@ public class FiService extends IFiService.Stub {
             o.put("game", pkg); o.put("pid", pid);
             o.put("src", src); o.put("dst", dst);
             o.put("paused", paused); o.put("battery", temp);
+            o.put("fps", readFps());
             o.put("fi", get("system", "gamecube_frame_interpolation"));
             o.put("gpu", get("global", "gpu_memc_frame_rate"));
             return o.toString();
@@ -122,6 +123,38 @@ public class FiService extends IFiService.Stub {
             String out = exec("sh", "-c", "dumpsys battery | grep -m1 -i temperature | grep -o '[0-9]*'");
             try { return Integer.parseInt(out.trim()); } catch (Exception e2) { return 0; }
         }
+    }
+
+    private long fpsSince;
+
+    // Measured foreground FPS via SurfaceFlinger timestats (as in SolCube).
+    private int readFps() {
+        long now = System.nanoTime();
+        if (fpsSince == 0) {
+            exec("dumpsys", "SurfaceFlinger", "--timestats", "-enable");
+            exec("dumpsys", "SurfaceFlinger", "--timestats", "-clear");
+            fpsSince = now;
+            return -1;
+        }
+        String out = exec("dumpsys", "SurfaceFlinger", "--timestats", "-dump");
+        exec("dumpsys", "SurfaceFlinger", "--timestats", "-clear");
+        double sec = (now - fpsSince) / 1e9;
+        fpsSince = now;
+        if (sec < 0.3) return -1;
+        int global = -1, best = -1;
+        String layer = null;
+        for (String l : out.split("\n")) {
+            String t = l.trim();
+            if (t.startsWith("layerName = ")) { layer = t.substring(12); continue; }
+            if (!t.startsWith("totalFrames = ")) continue;
+            int n;
+            try { n = Integer.parseInt(t.substring(14).trim()); }
+            catch (NumberFormatException e) { continue; }
+            if (layer == null) { if (global < 0) global = n; continue; }
+            if (!pkg.isEmpty() && layer.contains(pkg)) best = Math.max(best, n);
+        }
+        int frames = best >= 0 ? best : global;
+        return frames < 0 ? -1 : (int) Math.round(frames / sec);
     }
 
     private String foregroundPkg() {

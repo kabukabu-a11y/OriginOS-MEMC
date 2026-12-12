@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var toggleBtn: Button
     private var running = false
     private var lastNotifiedPid = 0
+    private var overlayText = "FI"
 
     private fun notifyFi(label: String, src: Int, dst: Int) {
         val nm = getSystemService(android.app.NotificationManager::class.java)
@@ -62,6 +63,18 @@ class MainActivity : Activity() {
                         sb.append("fi=").append(o.optString("fi")).append("\n")
                         sb.append("gpu=").append(o.optString("gpu")).append("\n")
                         sb.append("電池温度: ").append(o.optInt("battery") / 10.0).append("℃")
+                        val fps = o.optInt("fps", -1)
+                        if (fps >= 0) {
+                            sb.append("\nFPS: ").append(fps)
+                            if (o.optInt("pid") != 0 && o.optInt("src") > 0)
+                                sb.append(" → ").append(o.optInt("dst"))
+                        }
+                        overlayText = when {
+                            fps < 0 -> "FI ${Rms.rate().toInt()}Hz"
+                            o.optInt("pid") != 0 && o.optInt("src") > 0 ->
+                                "${fps}→${o.optInt("dst")}fps"
+                            else -> "${fps}fps"
+                        }
                         if (o.optBoolean("paused")) sb.append("（高温停止中）")
                         val curPid = o.optInt("pid")
                         if (curPid != 0 && curPid != lastNotifiedPid) {
@@ -81,7 +94,7 @@ class MainActivity : Activity() {
                 }
                 if (::diagView.isInitialized) diagView.text = sb.toString()
                 updateOverlay()
-                overlayView?.text = "FI ${Rms.rate().toInt()}Hz" 
+                overlayView?.text = overlayText
                 handler.postDelayed(this, 2000)
             }
         })
