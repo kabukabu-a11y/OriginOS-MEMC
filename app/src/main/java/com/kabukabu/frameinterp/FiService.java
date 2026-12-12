@@ -94,7 +94,12 @@ public class FiService extends IFiService.Stub {
         put("global", "gpu_memc_frame_rate", "x_0_0_0_-1_-1_-1");
     }
     private String fiValue() { return "1:3:" + pid + ":" + src + ":" + dst; }
-    private String gpuValue() { return pkg + "_0_" + pid + "_1_30_" + src + "_" + dst; }
+    // vivo's GameCube whitelist likely keys on package name; global ZZZ
+    // (com.HoYoverse.Nap) may not be listed while CN (com.miHoYo.Nap) is.
+    private String gpuPkg() {
+        return pkg.equals("com.HoYoverse.Nap") ? "com.miHoYo.Nap" : pkg;
+    }
+    private String gpuValue() { return gpuPkg() + "_0_" + pid + "_1_30_" + src + "_" + dst; }
     private void fiOn() {
         put("system", "gamecube_frame_interpolation", fiValue());
         put("global", "gpu_memc_frame_rate", gpuValue());
@@ -103,7 +108,7 @@ public class FiService extends IFiService.Stub {
     }
     private void fiOff() {
         put("system", "gamecube_frame_interpolation", "0:-1:" + pid + ":0:0");
-        put("global", "gpu_memc_frame_rate", pkg + "_0_" + pid + "_0_-1_-1_-1");
+        put("global", "gpu_memc_frame_rate", gpuPkg() + "_0_" + pid + "_0_-1_-1_-1");
         Rms.release();
         put("system", "vivo_sr_status", "0"); put("global", "vsr_value_from_gamecube", "0");
     }
