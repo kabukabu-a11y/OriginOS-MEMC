@@ -124,6 +124,14 @@ public class FiService extends IFiService.Stub {
         }
     }
 
+    private String foregroundPkg() {
+        String out = exec("sh", "-c",
+                "dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("([a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z0-9_]+)+)/").matcher(out);
+        return m.find() ? m.group(1) : "";
+    }
+
     private int pidof(String name) {
         File[] dirs = new File("/proc").listFiles();
         if (dirs == null) return 0;
@@ -145,12 +153,16 @@ public class FiService extends IFiService.Stub {
                 if (pid == 0 || !new File("/proc/" + pid).isDirectory()) {
                     pid = 0; pkg = "";
                     String cur = get("secure", "current_game_package");
+                    String fg = foregroundPkg();
                     Game pick = null; int pickPid = 0;
                     for (Game g : games) {
+                        // Only while actually in the foreground; a backgrounded
+                        // game must not keep the Hz vote (e.g. stuck at 120Hz
+                        // after closing instead of returning to the user's 165).
+                        if (!g.pkg.equals(fg) && !g.pkg.equals(cur)) continue;
                         int p = pidof(g.pkg);
                         if (p == 0) continue;
-                        if (g.pkg.equals(cur)) { pick = g; pickPid = p; break; }
-                        if (pick == null) { pick = g; pickPid = p; }
+                        pick = g; pickPid = p; break;
                     }
                     if (pick == null) { Rms.release(); Thread.sleep(3000); continue; }
                     pkg = pick.pkg; src = pick.src; dst = pick.dst; hz = pick.hz; pid = pickPid; n = 0;
@@ -165,7 +177,10 @@ public class FiService extends IFiService.Stub {
                 if (n % 10 == 1) {
                     temp = readTemp();
                     if (temp >= hotLimit) { paused = true; fiOff(); Thread.sleep(5000); continue; }
-                    if (pidof(pkg) != pid) { pid = 0; continue; }
+                    if (pidof(pkg) != pid) { fiOff(); pid = 0; continue; }
+                    String fg = foregroundPkg();
+                    String cur = get("secure", "current_game_package");
+                    if (!pkg.equals(fg) && !pkg.equals(cur)) { fiOff(); pid = 0; continue; }
                     if (src > 0 && !gpuValue().equals(get("global", "gpu_memc_frame_rate"))) fiOn();
                 }
                 if (src > 0 && !fiValue().equals(get("system", "gamecube_frame_interpolation"))) fiOn();
