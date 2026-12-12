@@ -153,6 +153,10 @@ class MainActivity : Activity() {
             text = "アプリを追加"
             setOnClickListener { pickApp() }
         })
+        root.addView(Button(this).apply {
+            text = "プリセットを追加（原神/ブロスタ/クラロワ）"
+            setOnClickListener { addPresets() }
+        })
         val hzCheck = CheckBox(this).apply {
             text = "補間中はリフレッシュレートも固定（vivo HiHz統合）"
             isChecked = getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)
@@ -217,6 +221,10 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "自動起動の設定を開く"
             setOnClickListener { openAutostart() }
+        })
+        root.addView(Button(this).apply {
+            text = "バックグラウンド自動動作をオン（Shizuku）"
+            setOnClickListener { enableBackground() }
         })
         val hotLabel = TextView(this).apply {
             text = "高温停止: ${prefs0.getInt("hot", 450) / 10}℃"
@@ -288,6 +296,39 @@ class MainActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
         if (getSharedPreferences("fi", MODE_PRIVATE).getBoolean("autoStart", false) && !running) startService()
+    }
+
+    private fun addPresets() {
+        val presets = listOf(
+            Triple("com.miHoYo.GenshinImpact", 45, 90),
+            Triple("com.supercell.brawlstars", 60, 120),
+            Triple("com.supercell.clashroyale", 60, 120)
+        )
+        var added = 0
+        for ((pkg, src, dst) in presets) {
+            if (entries.any { it.pkg == pkg }) continue
+            val label = try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+            } catch (_: Exception) { pkg }
+            entries.add(Entry(pkg, label, src, dst)); added++
+        }
+        save(); render(); pushConfig()
+        statusView.text = if (added > 0) "プリセット${added}件追加" else "プリセットは追加済み"
+    }
+
+    private fun enableBackground() {
+        val s2 = service
+        if (s2 == null) { statusView.text = "先に開始してShizukuに接続してね"; return }
+        Thread {
+            val out = try { s2.shell(
+                "appops set $packageName RUN_IN_BACKGROUND allow; " +
+                "appops set $packageName RUN_ANY_IN_BACKGROUND allow; " +
+                "dumpsys deviceidle whitelist +$packageName; " +
+                "cmd appops set $packageName AUTO_START allow 2>/dev/null; " +
+                "settings put global app_auto_start_$packageName 1 2>/dev/null; echo done"
+            ) } catch (e: Exception) { "error: $e" }
+            handler.post { statusView.text = "バックグラウンド自動動作: $out" }
+        }.start()
     }
 
     private fun render() {

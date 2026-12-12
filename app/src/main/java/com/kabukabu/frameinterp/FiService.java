@@ -54,6 +54,10 @@ public class FiService extends IFiService.Stub {
         } catch (Exception ignored) {}
     }
 
+    @Override public String shell(String cmd) throws RemoteException {
+        return exec("sh", "-c", cmd);
+    }
+
     @Override public void destroy() throws RemoteException {
         stop = true;
         if (loop != null) loop.interrupt();

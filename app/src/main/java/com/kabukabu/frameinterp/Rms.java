@@ -14,6 +14,7 @@ final class Rms {
     private static final int FLAGS = 14;
     private static final int PRIORITY = -50; // below vivo HiHz (-1) so both can coexist
     private static long current = HANDLE;
+    private static int votedFps = 0;
 
     private Rms() {}
 
@@ -28,6 +29,9 @@ final class Rms {
     }
 
     static synchronized boolean vote(int fps) {
+        // fiOn() rewrites settings every 500ms; re-voting each time toggles
+        // the handle and can reset MEMC, so only vote on change.
+        if (fps == votedFps) return true;
         IBinder b = binder();
         if (b == null) return false;
         long old = current;
@@ -57,11 +61,13 @@ final class Rms {
             d.recycle();
         }
         current = handle;
+        votedFps = fps;
         release(b, old);
         return true;
     }
 
-    static boolean release() {
+    static synchronized boolean release() {
+        votedFps = 0;
         IBinder b = binder();
         if (b == null) return false;
         return release(b, HANDLE) & release(b, HANDLE + 1);
