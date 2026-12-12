@@ -6,13 +6,16 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 
 ## Features
 
-- Per-app interpolation modes: 30→60 / 45→90 / 48→144 / 55→165 / 60→120 / 60→165 fps, plus experimental 60→185 (unconfirmed)
+- Per-app interpolation modes: 30→60 / 45→90 / 48→144 / 55→165 / 60→120 fps, experimental 60→185 (unconfirmed), and Auto (measures the game's FPS for a few seconds, then picks 30→60 / 45→90 / 60→120)
 - Refresh-rate lock during interpolation (built in — remove/stop vivo HiHz; do not run SolCube's Frame interpolation at the same time)
-- Super-resolution (SR) toggle
+- Super-resolution (SR) toggle, global or per app; the original SR setting is restored afterwards
 - Pill indicator when interpolation / Hz lock engages (auto-hides)
-- Thermal auto-stop (adjustable 40–50 °C)
-- Quick Settings tile, FPS overlay, diagnostics view
-- One-tap reset to restore stock settings
+- Thermal auto-stop (40–50 °C, global or per app), watching battery, CPU, GPU or the highest of them
+- Quick Settings tile showing the current mode, FPS overlay, diagnostics view
+- One-tap reset to restore stock settings; original values are also restored on the next start if the app or Shizuku was killed mid-game
+- Instant foreground-app detection via an accessibility service (optional; falls back to dumpsys)
+- Export / import settings as JSON, and copy diagnostics for bug reports
+- English and Japanese UI
 
 ## Requirements
 
@@ -26,7 +29,7 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 - Whether interpolation actually engages depends on the target app and the device. Devices without a MEMC chip (e.g. vivo X300 / X200 base models) cannot use it.
 - It does not work in every game. Even if the game center shows interpolation as active, it may not actually be working — please check for yourself.
 - The 48→144 mode may not work in some games; 3x interpolation from 48 fps may be too demanding. Try another mode such as 60→120.
-- Known issue: turning on "Lock refresh rate during interpolation (vivo HiHz integrated)" has been reported to break interpolation. The cause will be fixed in the next version; keep it off for now. It only pins the panel Hz so interpolated frames are actually displayed, and interpolation itself works without it.
+- "Lock refresh rate during interpolation" is off by default, because it has been reported to break interpolation on some games. It only pins the panel Hz; interpolation itself works without it.
 - It is not completely stable. If it does not work, rebooting the device or reinstalling the app may help, but that is only a possibility, not a guarantee.
 
 ## Credits
@@ -42,13 +45,16 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 
 ## 機能
 
-- アプリごとに補間モードを選択（30→60 / 45→90 / 48→144 / 55→165 / 60→120 / 60→165、60→185は未確認）
+- アプリごとに補間モードを選択（30→60 / 45→90 / 48→144 / 55→165 / 60→120、60→185は未確認）。「自動」は数秒FPSを測って 30→60 / 45→90 / 60→120 から選ぶ
 - 補間中のリフレッシュレート固定（組み込み済み。vivo HiHz は削除/停止、SolCube の補間と同時使用不可）
-- 超解像（SR）トグル
+- 超解像（SR）トグル（全体またはアプリ別）。終了時は元の設定に戻す
 - 補間・Hz固定の開始時にピル表示（自動で消える）
-- 高温時の自動停止（40〜50℃で調整可）
-- クイック設定タイル、FPSオーバーレイ、診断表示
-- 「元に戻す」ボタンで設定を初期状態へ復元
+- 高温時の自動停止（40〜50℃、全体またはアプリ別）。電池・CPU・GPU・その最大値から選べる
+- 現在のモードを表示するクイック設定タイル、FPSオーバーレイ、診断表示
+- 「元に戻す」ボタンで設定を初期状態へ復元。ゲーム中にアプリやShizukuが落ちても、次の起動時に元の値へ戻す
+- ユーザー補助による前面アプリの即時検出（任意。オフならdumpsysで確認）
+- 設定のJSON書き出し・読み込み、Issue用の診断情報コピー
+- 日本語・英語UI
 
 ## 必要なもの
 
@@ -62,5 +68,5 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 - 補間が効くかどうかは対象アプリや端末側の対応状況によります。フレーム補間チップ非搭載の端末（vivo X300 / X200 無印など）では動作しません。
 - 必ず全てのゲームで効くとは限りません。ゲームセンター側に補間表示が出ていても実際には効いていないことがあります。自分で使ってみて確かめてください。
 - 一部のゲームで144フレーム補間モード（48→144）が動かない場合があります。48fpsの3倍補間は処理的に難しい可能性があります。その場合は60→120など別のモードを試してください。
-- 既知の問題:「補間中はリフレッシュレートも固定（vivo HiHz統合）」をオンにすると補間が効かなくなる指摘があります。次バージョンで原因を修正します。それまではオフのまま使うのがおすすめです。この設定は補間フレームを表示するために画面Hzを固定するもので、オフでも補間自体は動きます。
+- 「補間中はリフレッシュレートも固定」は初期状態でオフです。一部のゲームで補間が効かなくなる指摘があるためです。この設定は画面Hzを固定するだけで、オフでも補間自体は動きます。
 - 完全に安定して動作するわけではありません。効かない場合は端末の再起動やアプリの入れ直しで動く可能性はありますが、あくまで可能性です。

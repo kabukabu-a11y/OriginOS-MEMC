@@ -2,301 +2,298 @@ package com.kabukabu.frameinterp
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
-import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
-import org.json.JSONArray
-import org.json.JSONObject
+import com.kabukabu.frameinterp.Config.Entry
 import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
 
-    data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int, var hz: Int = 0)
-
-    private val modes = listOf(0 to 0, 30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 185)
-    private val entries = mutableListOf<Entry>()
-    private var service: IFiService? = null
+    // src -1 = auto (picked from the measured FPS)
+    private val modes = listOf(-1 to 0, 0 to 0, 30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 185)
+    private var entries = mutableListOf<Entry>()
     private lateinit var listBox: LinearLayout
     private lateinit var statusView: TextView
     private lateinit var toggleBtn: Button
-    private var running = false
-    private var lastNotifiedPid = 0
-    private var overlayText = "FI"
-    private var selectedAppActive = false
-
-    private fun notifyFi(label: String, src: Int, dst: Int) {
-        val nm = getSystemService(android.app.NotificationManager::class.java)
-        nm.createNotificationChannel(android.app.NotificationChannel("fi", "OriginOS-MEMC", android.app.NotificationManager.IMPORTANCE_LOW))
-        val n = android.app.Notification.Builder(this, "fi")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("フレーム補間ON")
-            .setContentText("$label $src→${dst}fps")
-            .setAutoCancel(true)
-            .build()
-        nm.notify(1, n)
-    }
     private lateinit var diagView: TextView
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val handler = Handler(Looper.getMainLooper())
+    private val prefs get() = Config.prefs(this)
 
-    private fun pushConfigDelayed() {
-        handler.postDelayed({ pushConfig() }, 1500)
-    }
-
-    private fun startPolling() {
-        handler.post(object : Runnable {
-            override fun run() {
-                val sb = StringBuilder()
-                sb.append("現在のHz: ").append(Rms.rate()).append("\n")
-                sb.append("Shizuku: ").append(if (rikka.shizuku.Shizuku.pingBinder()) "起動中" else "停止").append("\n")
-                val s2 = service
-                if (s2 != null) {
-                    try {
-                        val o = org.json.JSONObject(s2.status())
-                        sb.append("対象: ").append(o.optString("game")).append(" pid=").append(o.optInt("pid"))
-                        sb.append(" ").append(o.optInt("src")).append("→").append(o.optInt("dst")).append("\n")
-                        sb.append("fi=").append(o.optString("fi")).append("\n")
-                        sb.append("gpu=").append(o.optString("gpu")).append("\n")
-                        sb.append("電池温度: ").append(o.optInt("battery") / 10.0).append("℃")
-                        val fps = o.optInt("fps", -1)
-                        if (fps >= 0) {
-                            sb.append("\nFPS: ").append(fps)
-                            if (o.optInt("pid") != 0 && o.optInt("src") > 0)
-                                sb.append(" → ").append(o.optInt("dst"))
-                        }
-                        val cpuT = o.optInt("cpuTemp", -1)
-                        val gpuT = o.optInt("gpuTemp", -1)
-                        if (cpuT > 0) sb.append("\nCPU: ").append(cpuT).append("℃")
-                        if (gpuT > 0) sb.append(" GPU: ").append(gpuT).append("℃")
-                        val prefs = getSharedPreferences("fi", MODE_PRIVATE)
-                        val tempText = buildString {
-                            if (prefs.getBoolean("showCpuTemp", true) && cpuT > 0)
-                                append(" CPU ").append(cpuT).append("℃")
-                            if (prefs.getBoolean("showGpuTemp", true) && gpuT > 0)
-                                append(" GPU ").append(gpuT).append("℃")
-                            if (prefs.getBoolean("showBattTemp", true))
-                                append(" ").append(o.optInt("battery") / 10).append("℃")
-                            if (prefs.getBoolean("showHz", true))
-                                append(" ").append(Rms.rate().toInt()).append("Hz")
-                        }
-                        overlayText = (when {
-                            !prefs.getBoolean("showFps", true) || fps < 0 -> "FI"
-                            o.optInt("pid") != 0 && o.optInt("src") > 0 ->
-                                "${fps}→${o.optInt("dst")}fps"
-                            else -> "${fps}fps"
-                        }) + tempText
-                        if (o.optBoolean("paused")) sb.append("（高温停止中）")
-                        val curPid = o.optInt("pid")
-                        if (curPid != 0 && curPid != lastNotifiedPid) {
-                            lastNotifiedPid = curPid
-                            val g = o.optString("game")
-                            val label = entries.firstOrNull { it.pkg == g }?.label ?: g
-                            notifyFi(label, o.optInt("src"), o.optInt("dst"))
-                            showIsland("${o.optInt("src")}→${o.optInt("dst")}", "フレーム補間")
-                        }
-                        if (curPid == 0) lastNotifiedPid = 0
-                        selectedAppActive = curPid != 0
-                    } catch (e: Exception) {
-                        sb.append("サービス応答なし: ").append(e.message)
-                    }
-                } else {
-                    sb.append("補間サービス: 未接続")
-                    if (getSharedPreferences("fi", MODE_PRIVATE).getBoolean("autoStart", false) && !running) startService()
-                }
-                if (::diagView.isInitialized) diagView.text = sb.toString()
-                updateOverlay()
-                overlayView?.let { tv ->
-                    if (tv.text != overlayText) {
-                        tv.text = overlayText
-                        try {
-                            getSystemService(android.view.WindowManager::class.java)
-                                .updateViewLayout(tv, tv.layoutParams)
-                        } catch (_: Exception) {}
-                    }
-                }
-                handler.postDelayed(this, 2000)
-            }
-        })
-    }
-
-    private val conn = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = IFiService.Stub.asInterface(binder)
-            pushConfig()
-            statusView.text = "稼働中"
-        }
-        override fun onServiceDisconnected(name: ComponentName?) { service = null }
-    }
+    private fun changed() { Config.save(this, entries); render(); WatchService.push(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        load()
+        entries = Config.load(this)
+        WatchService.send(this, "")
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 64, 48, 48)
         }
         root.addView(TextView(this).apply { text = "OriginOS-MEMC"; textSize = 26f })
-        statusView = TextView(this).apply { text = "停止中（Shizuku必須）"; setPadding(0, 16, 0, 16) }
+        statusView = TextView(this).apply {
+            text = tr("停止中（Shizuku必須）", "Stopped (Shizuku required)"); setPadding(0, 16, 0, 16)
+        }
         root.addView(statusView)
-        try { startForegroundService(Intent(this, WatchService::class.java)) } catch (_: Exception) {}
         toggleBtn = Button(this).apply {
-            text = "開始"
-            setOnClickListener { if (running) stopService() else startService() }
+            text = tr("開始", "Start")
+            setOnClickListener { if (WatchService.running) stopService() else startService() }
         }
         root.addView(toggleBtn)
+        root.addView(Button(this).apply { text = tr("アプリを追加", "Add app"); setOnClickListener { pickApp() } })
         root.addView(Button(this).apply {
-            text = "アプリを追加"
-            setOnClickListener { pickApp() }
-        })
-        root.addView(Button(this).apply {
-            text = "プリセットを追加（原神/ブロスタ/クラロワ）"
+            text = tr("プリセットを追加（原神/ブロスタ/クラロワ）", "Add presets (Genshin / Brawl Stars / Clash Royale)")
             setOnClickListener { addPresets() }
         })
-        val hzCheck = CheckBox(this).apply {
-            text = "補間中はリフレッシュレートも固定（vivo HiHz統合）"
-            isChecked = getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)
+        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(listBox)
+
+        root.addView(check("hzLock", false,
+            tr("補間中はリフレッシュレートも固定（vivo HiHz統合）", "Lock refresh rate during interpolation (vivo HiHz built in)")))
+        root.addView(check("sr", false, tr("超解像（SR）もON（アプリ別設定が優先）", "Also turn on super resolution (per-app setting wins)")))
+        root.addView(check("autoStart", false, tr("自動開始（起動時・アプリを開いた時）", "Start automatically (boot / app open)")))
+        root.addView(CheckBox(this).apply {
+            text = tr("FPSオーバーレイ表示", "FPS overlay")
+            isChecked = prefs.getBoolean("overlay", false)
             setOnCheckedChangeListener { _, v ->
-                getSharedPreferences("fi", MODE_PRIVATE).edit().putBoolean("hzLock", v).apply()
-                pushConfig()
-            }
-        }
-        root.addView(hzCheck)
-        val prefs0 = getSharedPreferences("fi", MODE_PRIVATE)
-        root.addView(CheckBox(this).apply {
-            text = "超解像（SR）もON"
-            isChecked = prefs0.getBoolean("sr", false)
-            setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean("sr", v).apply(); pushConfig() }
-        })
-        root.addView(CheckBox(this).apply {
-            text = "アプリを開いたら自動開始"
-            isChecked = prefs0.getBoolean("autoStart", false)
-            setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean("autoStart", v).apply() }
-        })
-        root.addView(CheckBox(this).apply {
-            text = "FPSオーバーレイ表示"
-            isChecked = prefs0.getBoolean("overlay", false)
-            setOnCheckedChangeListener { _, v ->
-                prefs0.edit().putBoolean("overlay", v).apply()
-                if (v && !android.provider.Settings.canDrawOverlays(this@MainActivity)) {
-                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        android.net.Uri.parse("package:$packageName")))
+                prefs.edit().putBoolean("overlay", v).apply()
+                if (v && !Settings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 }
-                updateOverlay()
             }
         })
-        root.addView(CheckBox(this).apply {
-            text = "オーバーレイ: 選択したアプリでのみ表示"
-            isChecked = prefs0.getBoolean("overlayOnlySelected", false)
-            setOnCheckedChangeListener { _, v ->
-                prefs0.edit().putBoolean("overlayOnlySelected", v).apply(); updateOverlay()
-            }
-        })
+        root.addView(check("overlayOnlySelected", false, tr("オーバーレイ: 選択したアプリでのみ表示", "Overlay: only in selected apps")))
         for ((key, label) in listOf(
-            "showFps" to "オーバーレイ: FPS表示",
-            "showCpuTemp" to "オーバーレイ: CPU温度",
-            "showGpuTemp" to "オーバーレイ: GPU温度",
-            "showBattTemp" to "オーバーレイ: 電池温度",
-            "showHz" to "オーバーレイ: リフレッシュレート"
-        )) {
-            root.addView(CheckBox(this).apply {
-                text = label
-                isChecked = prefs0.getBoolean(key, true)
-                setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean(key, v).apply() }
-            })
-        }
-        root.addView(CheckBox(this).apply {
-            text = "ピル表示（補間・Hz固定の開始時に一瞬表示）"
-            isChecked = prefs0.getBoolean("island", true)
-            setOnCheckedChangeListener { _, v -> prefs0.edit().putBoolean("island", v).apply() }
-        })
-        root.addView(TextView(this).apply {
-            text = "自動起動を許可しておくと、再起動後やタスクキル後も復帰しやすくなる"
-            setPadding(0, 16, 0, 0)
-        })
-        root.addView(Button(this).apply {
-            text = "自動起動の設定を開く"
-            setOnClickListener { openAutostart() }
-        })
-        root.addView(Button(this).apply {
-            text = "バックグラウンド自動動作をオン（Shizuku）"
-            setOnClickListener { enableBackground() }
-        })
-        val hotLabel = TextView(this).apply {
-            text = "高温停止: ${prefs0.getInt("hot", 450) / 10}℃"
-            setPadding(0, 16, 0, 0)
-        }
+            "showFps" to tr("オーバーレイ: FPS表示", "Overlay: FPS"),
+            "showCpuTemp" to tr("オーバーレイ: CPU温度", "Overlay: CPU temp"),
+            "showGpuTemp" to tr("オーバーレイ: GPU温度", "Overlay: GPU temp"),
+            "showBattTemp" to tr("オーバーレイ: 電池温度", "Overlay: battery temp"),
+            "showHz" to tr("オーバーレイ: リフレッシュレート", "Overlay: refresh rate")
+        )) root.addView(check(key, true, label, push = false))
+        root.addView(check("island", true, tr("ピル表示（補間の開始時に一瞬表示）", "Pill when interpolation starts"), push = false))
+
+        // Thermal stop
+        val hotLabel = TextView(this).apply { setPadding(0, 16, 0, 0) }
+        fun hotText() { hotLabel.text = tr("高温停止: ", "Thermal stop: ") + "${prefs.getInt("hot", 450) / 10}℃ / " + hotSourceLabel(prefs.getString("hotSource", "battery")!!) }
+        hotText()
         root.addView(hotLabel)
         root.addView(SeekBar(this).apply {
             max = 10
-            progress = prefs0.getInt("hot", 450) / 10 - 40
+            progress = prefs.getInt("hot", 450) / 10 - 40
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
-                    val hot = (40 + pr) * 10
-                    hotLabel.text = "高温停止: ${40 + pr}℃"
-                    prefs0.edit().putInt("hot", hot).apply()
-                    pushConfig()
+                    prefs.edit().putInt("hot", (40 + pr) * 10).apply(); hotText(); WatchService.push(this@MainActivity)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         })
+        root.addView(Button(this).apply {
+            text = tr("高温停止に使う温度を選ぶ", "Choose which temperature to watch")
+            setOnClickListener {
+                val keys = listOf("battery", "cpu", "gpu", "max")
+                AlertDialog.Builder(this@MainActivity)
+                    .setItems(keys.map { hotSourceLabel(it) }.toTypedArray()) { _, i ->
+                        prefs.edit().putString("hotSource", keys[i]).apply(); hotText(); WatchService.push(this@MainActivity)
+                    }.show()
+            }
+        })
+
+        // Manual Hz
+        root.addView(TextView(this).apply { text = tr("手動Hz固定", "Manual Hz lock"); setPadding(0, 24, 0, 0) })
         val hzRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (hz in listOf(60, 90, 120, 144, 165)) {
             hzRow.addView(Button(this).apply {
                 text = "$hz"
                 setOnClickListener {
-                    getSharedPreferences("fi", MODE_PRIVATE).edit().putInt("manualHz", hz).apply()
-                    pushConfig()
-                    if (Rms.vote(hz)) { statusView.text = "${hz}Hz固定中"; showIsland("${hz}Hz", "Hz固定") }
-                    else statusView.text = "rmsに接続できない"
+                    prefs.edit().putInt("manualHz", hz).apply()
+                    WatchService.push(this@MainActivity)
+                    statusView.text = if (Rms.vote(hz)) tr("${hz}Hz固定中", "Locked at ${hz}Hz")
+                        else tr("rmsに接続できない", "Cannot reach rms")
                 }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         hzRow.addView(Button(this).apply {
-            text = "解除"
+            text = tr("解除", "Off")
             setOnClickListener {
-                getSharedPreferences("fi", MODE_PRIVATE).edit().putInt("manualHz", 0).apply()
-                pushConfig(); Rms.release(); statusView.text = "Hz固定を解除"
+                prefs.edit().putInt("manualHz", 0).apply()
+                WatchService.push(this@MainActivity); Rms.release()
+                statusView.text = tr("Hz固定を解除", "Hz lock released")
             }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(TextView(this).apply { text = "手動Hz固定"; setPadding(0, 24, 0, 0) })
         root.addView(hzRow)
+
         root.addView(Button(this).apply {
-            text = "元に戻す（Hz固定・補間を全部解除）"
+            text = tr("元に戻す（Hz固定・補間・超解像を全部解除）", "Reset (release Hz lock, interpolation and SR)")
             setOnClickListener {
                 Rms.release()
-                val s2 = service
-                if (s2 != null) {
-                    try { s2.configure("{\"games\":[]}") } catch (_: Exception) {}
-                    pushConfigDelayed()
-                }
-                statusView.text = "解除した（現在のHz: ${Rms.rate()}）"
+                WatchService.send(this@MainActivity, WatchService.ACTION_RESET)
+                statusView.text = tr("解除した", "Reset done")
             }
         })
+
+        // Background
+        root.addView(TextView(this).apply {
+            text = tr("自動起動を許可しておくと、再起動後やタスクキル後も復帰しやすくなる",
+                "Allowing auto-start helps it come back after a reboot or task kill")
+            setPadding(0, 16, 0, 0)
+        })
+        root.addView(Button(this).apply { text = tr("自動起動の設定を開く", "Open auto-start settings"); setOnClickListener { openAutostart() } })
+        root.addView(Button(this).apply { text = tr("バックグラウンド自動動作をオン（Shizuku）", "Allow background run (Shizuku)"); setOnClickListener { enableBackground() } })
         root.addView(Button(this).apply {
-            text = "GitHubでIssueを報告"
+            text = tr("前面アプリ検出をオン（ユーザー補助・Shizuku）", "Turn on app detection (accessibility, Shizuku)")
+            setOnClickListener { enableAccessibility() }
+        })
+
+        // Sharing
+        val shareRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        shareRow.addView(Button(this).apply {
+            text = tr("設定を書き出し", "Export settings")
+            setOnClickListener { copy(Config.export(this@MainActivity)); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        shareRow.addView(Button(this).apply {
+            text = tr("設定を読み込み", "Import settings")
+            setOnClickListener { importDialog() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(shareRow)
+        root.addView(Button(this).apply {
+            text = tr("診断情報をコピー（Issue用）", "Copy diagnostics (for issues)")
+            setOnClickListener { copyDiagnostics() }
+        })
+        root.addView(Button(this).apply {
+            text = tr("GitHubでIssueを報告", "Report an issue on GitHub")
             setOnClickListener {
-                startActivity(Intent(Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://github.com/kabukabu-a11y/OriginOS-MEMC/issues/new")))
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kabukabu-a11y/OriginOS-MEMC/issues/new")))
             }
         })
         diagView = TextView(this).apply { setPadding(0, 24, 0, 0); textSize = 13f }
         root.addView(diagView)
-        startPolling()
-        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(listBox)
-        val pageScroll = ScrollView(this)
-        pageScroll.addView(root)
-        setContentView(pageScroll)
-        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+
+        setContentView(ScrollView(this).apply { addView(root) })
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
-        if (getSharedPreferences("fi", MODE_PRIVATE).getBoolean("autoStart", false) && !running) startService()
+        if (prefs.getBoolean("autoStart", false) && !WatchService.running) startService()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        WatchService.diagVisible = true
+        handler.post(refresh)
+    }
+
+    override fun onPause() {
+        WatchService.diagVisible = false
+        handler.removeCallbacks(refresh)
+        super.onPause()
+    }
+
+    private val refresh = object : Runnable {
+        override fun run() {
+            diagView.text = diagText()
+            toggleBtn.text = if (WatchService.running) tr("停止", "Stop") else tr("開始", "Start")
+            if (WatchService.message.isNotEmpty()) statusView.text = WatchService.message
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun check(key: String, def: Boolean, label: String, push: Boolean = true) = CheckBox(this).apply {
+        text = label
+        isChecked = prefs.getBoolean(key, def)
+        setOnCheckedChangeListener { _, v ->
+            prefs.edit().putBoolean(key, v).apply()
+            if (push) WatchService.push(this@MainActivity)
+        }
+    }
+
+    private fun hotSourceLabel(k: String) = when (k) {
+        "cpu" -> tr("CPU温度", "CPU temp")
+        "gpu" -> tr("GPU温度", "GPU temp")
+        "max" -> tr("一番高い温度", "Highest of all")
+        else -> tr("電池温度", "Battery temp")
+    }
+
+    private fun diagText(): String {
+        val sb = StringBuilder()
+        sb.append(tr("現在のHz: ", "Current Hz: ")).append(Rms.rate()).append("\n")
+        sb.append("Shizuku: ").append(if (Shizuku.pingBinder()) tr("起動中", "running") else tr("停止", "stopped")).append("\n")
+        sb.append(tr("前面アプリ検出: ", "App detection: "))
+            .append(if (AppSwitchService.instance != null) tr("ユーザー補助", "accessibility") else "dumpsys").append("\n")
+        val o = WatchService.status
+        if (o == null) {
+            sb.append(tr("補間サービス: 未接続", "Interpolation service: not connected"))
+            return sb.toString()
+        }
+        sb.append(tr("対象: ", "Target: ")).append(o.optString("game")).append(" pid=").append(o.optInt("pid"))
+        if (o.optBoolean("autoPending")) sb.append(tr(" 自動: 計測中", " auto: measuring"))
+        else sb.append(" ").append(o.optInt("src")).append("→").append(o.optInt("dst"))
+        if (o.optBoolean("auto")) sb.append(tr("（自動）", " (auto)"))
+        sb.append("\nfi=").append(o.optString("fi"))
+        sb.append("\ngpu=").append(o.optString("gpu"))
+        sb.append("\n").append(tr("電池温度: ", "Battery: ")).append(o.optInt("battery") / 10.0).append("℃")
+        val cpuT = o.optInt("cpuTemp", -1); val gpuT = o.optInt("gpuTemp", -1)
+        if (cpuT > 0) sb.append(" CPU: ").append(cpuT).append("℃")
+        if (gpuT > 0) sb.append(" GPU: ").append(gpuT).append("℃")
+        val fps = o.optInt("fps", -1)
+        if (fps >= 0) sb.append("\nFPS: ").append(fps)
+        if (o.optBoolean("paused")) sb.append(tr("（高温停止中）", " (paused: hot)"))
+        return sb.toString()
+    }
+
+    private fun copy(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OriginOS-MEMC", text))
+    }
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+    private fun copyDiagnostics() {
+        val s = WatchService.service
+        Thread {
+            val os = try { s?.shell("getprop ro.vivo.os.build.display.id; getprop ro.vivo.product.version") } catch (_: Exception) { null }
+            val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
+            val text = buildString {
+                append("OriginOS-MEMC ").append(ver).append("\n")
+                append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append(" (").append(Build.DEVICE).append(")\n")
+                append("Android: ").append(Build.VERSION.RELEASE).append(" / SDK ").append(Build.VERSION.SDK_INT).append("\n")
+                append("Build: ").append(Build.DISPLAY).append("\n")
+                if (!os.isNullOrBlank()) append("OriginOS: ").append(os.replace("\n", " / ")).append("\n")
+                append("hzLock=").append(prefs.getBoolean("hzLock", false))
+                append(" sr=").append(prefs.getBoolean("sr", false))
+                append(" hot=").append(prefs.getInt("hot", 450)).append("/").append(prefs.getString("hotSource", "battery")).append("\n")
+                append("Apps: ").append(entries.joinToString { "${it.pkg} ${Config.modeLabel(it.src, it.dst)}" + if (it.hz > 0) " ${it.hz}Hz" else "" }).append("\n")
+                append(diagText())
+            }
+            handler.post { copy(text); toast(tr("診断情報をコピーした", "Diagnostics copied")) }
+        }.start()
+    }
+
+    private fun importDialog() {
+        val input = EditText(this).apply {
+            hint = tr("書き出したJSONを貼り付け", "Paste exported JSON")
+            val clip = getSystemService(ClipboardManager::class.java).primaryClip
+            if (clip != null && clip.itemCount > 0) setText(clip.getItemAt(0).coerceToText(this@MainActivity))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tr("設定を読み込み", "Import settings"))
+            .setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                if (Config.import(this, input.text.toString())) {
+                    entries = Config.load(this); render(); WatchService.push(this)
+                    toast(tr("読み込んだ。チェック項目は画面を開き直すと反映", "Imported. Reopen the screen to see checkboxes"))
+                } else toast(tr("読み込めなかった", "Could not import"))
+            }
+            .setNegativeButton(tr("キャンセル", "Cancel"), null)
+            .show()
     }
 
     private fun addPresets() {
@@ -313,13 +310,13 @@ class MainActivity : Activity() {
             } catch (_: Exception) { pkg }
             entries.add(Entry(pkg, label, src, dst)); added++
         }
-        save(); render(); pushConfig()
-        statusView.text = if (added > 0) "プリセット${added}件追加" else "プリセットは追加済み"
+        changed()
+        statusView.text = if (added > 0) tr("プリセット${added}件追加", "Added $added presets") else tr("プリセットは追加済み", "Presets already added")
     }
 
     private fun enableBackground() {
-        val s2 = service
-        if (s2 == null) { statusView.text = "先に開始してShizukuに接続してね"; return }
+        val s2 = WatchService.service
+        if (s2 == null) { statusView.text = tr("先に開始してShizukuに接続してね", "Start first so Shizuku is connected"); return }
         Thread {
             val out = try { s2.shell(
                 "appops set $packageName RUN_IN_BACKGROUND allow; " +
@@ -328,7 +325,32 @@ class MainActivity : Activity() {
                 "cmd appops set $packageName AUTO_START allow 2>/dev/null; " +
                 "settings put global app_auto_start_$packageName 1 2>/dev/null; echo done"
             ) } catch (e: Exception) { "error: $e" }
-            handler.post { statusView.text = "バックグラウンド自動動作: $out" }
+            handler.post { statusView.text = tr("バックグラウンド自動動作: ", "Background run: ") + out }
+        }.start()
+    }
+
+    private fun enableAccessibility() {
+        val s2 = WatchService.service
+        if (s2 == null) {
+            // No Shizuku yet: let the user turn it on by hand.
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); return
+        }
+        val me = "$packageName/${AppSwitchService::class.java.name}"
+        Thread {
+            val out = try {
+                val cur = s2.shell("settings get secure enabled_accessibility_services").trim()
+                val list = if (cur.isEmpty() || cur == "null") me
+                    else if (cur.split(':').contains(me)) cur else "$cur:$me"
+                val esc = list.replace(":", "\\:")
+                s2.shell("content insert --uri content://settings/secure --bind name:s:enabled_accessibility_services --bind 'value:s:$esc'; " +
+                        "content insert --uri content://settings/secure --bind name:s:accessibility_enabled --bind value:i:1; echo done")
+            } catch (e: Exception) { "error: $e" }
+            handler.post {
+                statusView.text = tr("前面アプリ検出: ", "App detection: ") + out
+                handler.postDelayed({
+                    if (AppSwitchService.instance == null) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }, 1500)
+            }
         }.start()
     }
 
@@ -345,136 +367,78 @@ class MainActivity : Activity() {
             row.addView(icon, LinearLayout.LayoutParams(96, 96))
             val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 0, 0, 0) }
             texts.addView(TextView(this).apply { text = e.label; textSize = 17f })
-            texts.addView(TextView(this).apply { text = (if (e.src == 0) "補間なし" else "${e.src} → ${e.dst} fps") + if (e.hz > 0) " / ${e.hz}Hz固定" else ""; setTextColor(Color.GRAY) })
+            val extra = buildList {
+                if (e.hz > 0) add(tr("${e.hz}Hz固定", "${e.hz}Hz lock"))
+                if (e.sr == 1) add(tr("超解像ON", "SR on")) else if (e.sr == 0) add(tr("超解像OFF", "SR off"))
+                if (e.hot > 0) add(tr("${e.hot / 10}℃で停止", "stop at ${e.hot / 10}℃"))
+            }
+            texts.addView(TextView(this).apply {
+                text = Config.modeLabel(e.src, e.dst) + extra.joinToString("") { " / $it" }
+                setTextColor(Color.GRAY)
+            })
             row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             texts.setOnClickListener {
-                val li = packageManager.getLaunchIntentForPackage(e.pkg)
-                if (li != null) startActivity(li)
+                packageManager.getLaunchIntentForPackage(e.pkg)?.let { startActivity(it) }
             }
+            row.addView(Button(this).apply { text = tr("モード", "Mode"); setOnClickListener { pickMode(e) } })
+            row.addView(Button(this).apply { text = tr("詳細", "More"); setOnClickListener { pickDetail(e) } })
             row.addView(Button(this).apply {
-                text = "Hz"
-                setOnClickListener {
-                    val opts = listOf(0, 60, 90, 120, 144, 165, 185)
-                    e.hz = opts[(opts.indexOf(e.hz) + 1) % opts.size]
-                    save(); render(); pushConfig()
-                }
-            })
-            row.addView(Button(this).apply {
-                text = "モード"
-                setOnClickListener { pickMode(e) }
-            })
-            row.addView(Button(this).apply {
-                text = "削除"
-                setOnClickListener { entries.remove(e); save(); render(); pushConfig() }
+                text = tr("削除", "Remove")
+                setOnClickListener { entries.remove(e); changed() }
             })
             listBox.addView(row)
         }
         if (entries.isEmpty()) {
             listBox.addView(TextView(this).apply {
-                text = "「アプリを追加」から対象を選んでね"
+                text = tr("「アプリを追加」から対象を選んでね", "Add an app to get started")
                 setPadding(0, 32, 0, 0)
             })
         }
     }
 
-    private var overlayView: TextView? = null
-
-    private fun updateOverlay() {
-        val wm = getSystemService(android.view.WindowManager::class.java)
-        val prefs = getSharedPreferences("fi", MODE_PRIVATE)
-        val want = prefs.getBoolean("overlay", false) &&
-            android.provider.Settings.canDrawOverlays(this) &&
-            (!prefs.getBoolean("overlayOnlySelected", false) || selectedAppActive)
-        if (!want) {
-            overlayView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-            overlayView = null
-            return
-        }
-        if (overlayView != null) return
-        val tv = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0x66000000)
-            setPadding(16, 8, 16, 8)
-            textSize = 13f
-            maxLines = 1
-            text = "FI"
-        }
-        val lp = android.view.WindowManager.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 120 }
-        try { wm.addView(tv, lp); overlayView = tv } catch (_: Exception) {}
-    }
-
-
-    private var pillView: TextView? = null
-    private val pillHide = Runnable {
-        pillView?.let {
-            try { getSystemService(android.view.WindowManager::class.java).removeView(it) }
-            catch (_: Exception) {}
-        }
-        pillView = null
-    }
-
-    // Stock island doesn't render for us on this device; use a SolCube-style pill.
-    private fun showIsland(title: String, content: String) {
-        if (!getSharedPreferences("fi", MODE_PRIVATE).getBoolean("island", true)) return
-        if (!android.provider.Settings.canDrawOverlays(this)) return
-        val wm = getSystemService(android.view.WindowManager::class.java)
-        val tv = pillView ?: TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setPadding(36, 16, 36, 16)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xE6000000.toInt())
-                cornerRadius = 100f
+    private fun pickDetail(e: Entry) {
+        val items = arrayOf(
+            tr("Hz固定: ", "Hz lock: ") + (if (e.hz > 0) "${e.hz}" else tr("なし", "none")),
+            tr("超解像: ", "Super resolution: ") + when (e.sr) { 1 -> "ON"; 0 -> "OFF"; else -> tr("全体設定に従う", "follow global") },
+            tr("高温停止: ", "Thermal stop: ") + (if (e.hot > 0) "${e.hot / 10}℃" else tr("全体設定に従う", "follow global"))
+        )
+        AlertDialog.Builder(this).setTitle(e.label).setItems(items) { _, i ->
+            when (i) {
+                0 -> choose(listOf(0, 60, 90, 120, 144, 165, 185), { if (it == 0) tr("なし", "none") else "$it Hz" }) { e.hz = it; changed() }
+                1 -> choose(listOf(-1, 1, 0), { when (it) { 1 -> "ON"; 0 -> "OFF"; else -> tr("全体設定に従う", "follow global") } }) { e.sr = it; changed() }
+                2 -> choose(listOf(0) + (40..50).map { it * 10 }, { if (it == 0) tr("全体設定に従う", "follow global") else "${it / 10}℃" }) { e.hot = it; changed() }
             }
-        }.also { pillView = it }
-        tv.text = "$title  $content"
-        val lp = android.view.WindowManager.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            android.graphics.PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 24 }
-        try {
-            if (tv.parent == null) wm.addView(tv, lp) else wm.updateViewLayout(tv, lp)
-        } catch (_: Exception) {}
-        handler.removeCallbacks(pillHide)
-        handler.postDelayed(pillHide, 1800)
+        }.show()
+    }
+
+    private fun <T> choose(opts: List<T>, label: (T) -> String, done: (T) -> Unit) {
+        AlertDialog.Builder(this).setItems(opts.map(label).toTypedArray()) { _, i -> done(opts[i]) }.show()
     }
 
     private fun openAutostart() {
         val screens = listOf(
-            ComponentName("com.vivo.permissionmanager",
-                "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
-            ComponentName("com.iqoo.secure",
-                "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
-            ComponentName("com.iqoo.secure",
-                "com.iqoo.secure.safeguard.PurviewTabActivity")
+            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.safeguard.PurviewTabActivity")
         )
         for (screen in screens) {
-            try {
-                startActivity(Intent().setComponent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return
-            } catch (_: Throwable) {}
+            try { startActivity(Intent().setComponent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Throwable) {}
         }
-        startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            android.net.Uri.fromParts("package", packageName, null)))
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
     }
 
     private fun pickMode(e: Entry) {
-        val labels = modes.map { if (it.first == 0) "補間なし（Hz固定のみ）" else "${it.first} → ${it.second} fps" }.toTypedArray()
+        val labels = modes.map {
+            when (it.first) {
+                -1 -> tr("自動（実際のFPSから選ぶ）", "Auto (pick from measured FPS)")
+                0 -> tr("補間なし（Hz固定のみ）", "No interpolation (Hz lock only)")
+                else -> "${it.first} → ${it.second} fps"
+            }
+        }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(e.label)
-            .setItems(labels) { _, i ->
-                e.src = modes[i].first; e.dst = modes[i].second
-                save(); render(); pushConfig()
-            }.show()
+            .setItems(labels) { _, i -> e.src = modes[i].first; e.dst = modes[i].second; changed() }
+            .show()
     }
 
     private fun pickApp() {
@@ -483,17 +447,16 @@ class MainActivity : Activity() {
             .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
             .distinctBy { it.first }
             .sortedBy { it.second.lowercase() }
-        val labels = apps.map { it.second }.toTypedArray()
-        val search = EditText(this).apply { hint = "検索" }
+        val search = EditText(this).apply { hint = tr("検索", "Search") }
         val list = ListView(this)
-        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels.toMutableList())
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, apps.map { it.second }.toMutableList())
         list.adapter = adapter
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(search)
             addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1200))
         }
-        val dialog = AlertDialog.Builder(this).setTitle("アプリを選択").setView(box).create()
+        val dialog = AlertDialog.Builder(this).setTitle(tr("アプリを選択", "Choose an app")).setView(box).create()
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) { adapter.filter.filter(s) }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -504,7 +467,7 @@ class MainActivity : Activity() {
             val app = apps.first { it.second == label }
             if (entries.none { it.pkg == app.first }) {
                 entries.add(Entry(app.first, app.second, 60, 120))
-                save(); render(); pushConfig()
+                changed()
             }
             dialog.dismiss()
         }
@@ -513,54 +476,20 @@ class MainActivity : Activity() {
 
     private fun startService() {
         if (!Shizuku.pingBinder()) {
-            statusView.text = "Shizukuが起動してない。先にShizukuを起動してね"
+            statusView.text = tr("Shizukuが起動してない。先にShizukuを起動してね", "Shizuku is not running. Start Shizuku first")
             return
         }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             Shizuku.requestPermission(1)
-            statusView.text = "Shizukuの許可を出したら、もう一度「開始」を押してね"
+            statusView.text = tr("Shizukuの許可を出したら、もう一度「開始」を押してね", "Grant Shizuku permission, then tap Start again")
             return
         }
-        val args = Shizuku.UserServiceArgs(
-            ComponentName(packageName, FiService::class.java.name)
-        ).daemon(false).processNameSuffix("fi").debuggable(false).version(2)
-        Shizuku.bindUserService(args, conn)
-        running = true
-        toggleBtn.text = "停止"
-        statusView.text = "接続中…"
+        WatchService.send(this, WatchService.ACTION_START)
+        statusView.text = tr("接続中…", "Connecting…")
     }
 
     private fun stopService() {
-        try { service?.destroy() } catch (_: Exception) {}
-        val args = Shizuku.UserServiceArgs(
-            ComponentName(packageName, FiService::class.java.name)
-        ).daemon(false).processNameSuffix("fi").debuggable(false).version(2)
-        try { Shizuku.unbindUserService(args, conn, true) } catch (_: Exception) {}
-        service = null
-        running = false
-        toggleBtn.text = "開始"
-        statusView.text = "停止中"
-    }
-
-    private fun pushConfig() {
-        val s = service ?: return
-        val arr = JSONArray()
-        for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst).put("hz", e.hz))
-        try { s.configure(JSONObject().put("games", arr).put("hzLock", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)).put("sr", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("sr", false)).put("hot", getSharedPreferences("fi", MODE_PRIVATE).getInt("hot", 450)).put("manualHz", getSharedPreferences("fi", MODE_PRIVATE).getInt("manualHz", 0)).toString()) } catch (_: Exception) {}
-    }
-
-    private fun save() {
-        val arr = JSONArray()
-        for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("label", e.label).put("src", e.src).put("dst", e.dst).put("hz", e.hz))
-        getSharedPreferences("fi", MODE_PRIVATE).edit().putString("entries", arr.toString()).apply()
-    }
-
-    private fun load() {
-        val raw = getSharedPreferences("fi", MODE_PRIVATE).getString("entries", "[]") ?: "[]"
-        val arr = JSONArray(raw)
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            entries.add(Entry(o.getString("pkg"), o.getString("label"), o.getInt("src"), o.getInt("dst"), o.optInt("hz", 0)))
-        }
+        WatchService.send(this, WatchService.ACTION_STOP)
+        statusView.text = tr("停止中", "Stopped")
     }
 }
