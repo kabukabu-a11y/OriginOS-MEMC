@@ -288,7 +288,7 @@ class MainActivity : Activity() {
     }
 
     private fun pickMode(e: Entry) {
-        val labels = modes.map { "${it.first} → ${it.second} fps" + if (it.second == 185) "（未確認）" else "" }.toTypedArray()
+        val labels = modes.map { "${it.first} → ${it.second} fps" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(e.label)
             .setItems(labels) { _, i ->
