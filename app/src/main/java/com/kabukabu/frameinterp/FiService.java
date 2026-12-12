@@ -15,15 +15,15 @@ import org.json.JSONObject;
 public class FiService extends IFiService.Stub {
 
     static final class Game {
-        final String pkg; final int src, dst;
-        Game(String p, int s, int d) { pkg = p; src = s; dst = d; }
+        final String pkg; final int src, dst, hz;
+        Game(String p, int s, int d, int h) { pkg = p; src = s; dst = d; hz = h; }
     }
 
     private volatile List<Game> games = new ArrayList<>();
     private volatile boolean stop;
     private Thread loop;
     private volatile String pkg = "";
-    private volatile int pid, src, dst, temp;
+    private volatile int pid, src, dst, hz, temp;
     private volatile boolean paused;
     private volatile boolean hzLock = true;
     private volatile boolean srOn = false;
@@ -39,7 +39,7 @@ public class FiService extends IFiService.Stub {
             JSONArray a = o.getJSONArray("games");
             for (int i = 0; i < a.length(); i++) {
                 JSONObject e = a.getJSONObject(i);
-                g.add(new Game(e.getString("pkg"), e.getInt("src"), e.getInt("dst")));
+                g.add(new Game(e.getString("pkg"), e.getInt("src"), e.getInt("dst"), e.optInt("hz", 0)));
             }
             games = g;
             hzLock = o.optBoolean("hzLock", true);
@@ -101,9 +101,11 @@ public class FiService extends IFiService.Stub {
     }
     private String gpuValue() { return gpuPkg() + "_0_" + pid + "_1_30_" + src + "_" + dst; }
     private void fiOn() {
-        put("system", "gamecube_frame_interpolation", fiValue());
-        put("global", "gpu_memc_frame_rate", gpuValue());
-        if (hzLock) Rms.vote(dst);
+        if (src > 0) {
+            put("system", "gamecube_frame_interpolation", fiValue());
+            put("global", "gpu_memc_frame_rate", gpuValue());
+        }
+        if (hzLock || hz > 0) Rms.vote(hz > 0 ? hz : dst);
         if (srOn) { put("system", "vivo_sr_status", "2"); put("global", "vsr_value_from_gamecube", "1"); }
     }
     private void fiOff() {
@@ -151,7 +153,7 @@ public class FiService extends IFiService.Stub {
                         if (pick == null) { pick = g; pickPid = p; }
                     }
                     if (pick == null) { Rms.release(); Thread.sleep(3000); continue; }
-                    pkg = pick.pkg; src = pick.src; dst = pick.dst; pid = pickPid; n = 0;
+                    pkg = pick.pkg; src = pick.src; dst = pick.dst; hz = pick.hz; pid = pickPid; n = 0;
                     fiOn();
                 }
                 if (paused) {
@@ -164,9 +166,9 @@ public class FiService extends IFiService.Stub {
                     temp = readTemp();
                     if (temp >= hotLimit) { paused = true; fiOff(); Thread.sleep(5000); continue; }
                     if (pidof(pkg) != pid) { pid = 0; continue; }
-                    if (!gpuValue().equals(get("global", "gpu_memc_frame_rate"))) fiOn();
+                    if (src > 0 && !gpuValue().equals(get("global", "gpu_memc_frame_rate"))) fiOn();
                 }
-                if (!fiValue().equals(get("system", "gamecube_frame_interpolation"))) fiOn();
+                if (src > 0 && !fiValue().equals(get("system", "gamecube_frame_interpolation"))) fiOn();
                 Thread.sleep(500);
             } catch (InterruptedException e) {
                 return;

@@ -18,9 +18,9 @@ import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
 
-    data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int)
+    data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int, var hz: Int = 0)
 
-    private val modes = listOf(30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 165, 60 to 185)
+    private val modes = listOf(0 to 0, 30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120, 60 to 165, 60 to 185)
     private val entries = mutableListOf<Entry>()
     private var service: IFiService? = null
     private lateinit var listBox: LinearLayout
@@ -207,6 +207,13 @@ class MainActivity : Activity() {
                 statusView.text = "解除した（現在のHz: ${Rms.rate()}）"
             }
         })
+        root.addView(Button(this).apply {
+            text = "GitHubでIssueを報告"
+            setOnClickListener {
+                startActivity(Intent(Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://github.com/kabukabu-a11y/OriginOS-MEMC/issues/new")))
+            }
+        })
         diagView = TextView(this).apply { setPadding(0, 24, 0, 0); textSize = 13f }
         root.addView(diagView)
         startPolling()
@@ -233,12 +240,20 @@ class MainActivity : Activity() {
             row.addView(icon, LinearLayout.LayoutParams(96, 96))
             val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 0, 0, 0) }
             texts.addView(TextView(this).apply { text = e.label; textSize = 17f })
-            texts.addView(TextView(this).apply { text = "${e.src} → ${e.dst} fps"; setTextColor(Color.GRAY) })
+            texts.addView(TextView(this).apply { text = (if (e.src == 0) "補間なし" else "${e.src} → ${e.dst} fps") + if (e.hz > 0) " / ${e.hz}Hz固定" else ""; setTextColor(Color.GRAY) })
             row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             texts.setOnClickListener {
                 val li = packageManager.getLaunchIntentForPackage(e.pkg)
                 if (li != null) startActivity(li)
             }
+            row.addView(Button(this).apply {
+                text = "Hz"
+                setOnClickListener {
+                    val opts = listOf(0, 60, 90, 120, 144, 165, 185)
+                    e.hz = opts[(opts.indexOf(e.hz) + 1) % opts.size]
+                    save(); render(); pushConfig()
+                }
+            })
             row.addView(Button(this).apply {
                 text = "モード"
                 setOnClickListener { pickMode(e) }
@@ -315,7 +330,7 @@ class MainActivity : Activity() {
     }
 
     private fun pickMode(e: Entry) {
-        val labels = modes.map { "${it.first} → ${it.second} fps" }.toTypedArray()
+        val labels = modes.map { if (it.first == 0) "補間なし（Hz固定のみ）" else "${it.first} → ${it.second} fps" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(e.label)
             .setItems(labels) { _, i ->
@@ -392,13 +407,13 @@ class MainActivity : Activity() {
     private fun pushConfig() {
         val s = service ?: return
         val arr = JSONArray()
-        for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst))
+        for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst).put("hz", e.hz))
         try { s.configure(JSONObject().put("games", arr).put("hzLock", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("hzLock", true)).put("sr", getSharedPreferences("fi", MODE_PRIVATE).getBoolean("sr", false)).put("hot", getSharedPreferences("fi", MODE_PRIVATE).getInt("hot", 450)).toString()) } catch (_: Exception) {}
     }
 
     private fun save() {
         val arr = JSONArray()
-        for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("label", e.label).put("src", e.src).put("dst", e.dst))
+        for (e in entries) arr.put(JSONObject().put("pkg", e.pkg).put("label", e.label).put("src", e.src).put("dst", e.dst).put("hz", e.hz))
         getSharedPreferences("fi", MODE_PRIVATE).edit().putString("entries", arr.toString()).apply()
     }
 
@@ -407,7 +422,7 @@ class MainActivity : Activity() {
         val arr = JSONArray(raw)
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            entries.add(Entry(o.getString("pkg"), o.getString("label"), o.getInt("src"), o.getInt("dst")))
+            entries.add(Entry(o.getString("pkg"), o.getString("label"), o.getInt("src"), o.getInt("dst"), o.optInt("hz", 0)))
         }
     }
 }
