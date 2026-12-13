@@ -18,3 +18,5 @@
 6. ホーム画面ウィジェット（状態表示＋開始/停止/今回だけオフ/モード切替）。
 7. プレイ記録に温度/FPS推移（30秒ごと、グラフ＋CSV書き出し）。
 - v1.13.0実機確認待ち: Intent APIトークン認証（Tasker/MacroDroidからextra token付きで開始/停止・プロファイル切替・テスト適用）、rootモード（su許可・再起動後の自動復帰・停止でプロセスが残らない）、Shizuku切断通知と自動再開、自動モード記憶で即開始＋裏再計測の切替、充電中/電池残量少モード、ホーム画面ウィジェット（状態表示・ボタン）、温度/FPS推移グラフとCSV、用途別プロファイル切替（自宅/外出の上限fps）、前面アプリテスト適用、固定モード起動後ディレイ、高温停止ガード、通知3アクションとモード切替後の通知文更新、reset後に補間が再開しない、横/縦オーバーレイ座標と温度カラー、診断コピーのThermal HAL行。
+- key_frame_interpolation_ecosystem書き換え（v1.13.2で実装済み）：S50 Pro Miniでfi=0:-1:0:0:0に戻される。settingsのkey_frame_interpolation_ecosystemはJSON配列[{"pkg":...,"switchState":3}]形式で、switchState=3で補間発動らしい（原神3、ゼンゼロ-1）。対象アプリを3に書き換え、元値保存・停止時復元、設定オン/オフ、診断表示。
+- v1.13.2実機確認待ち: S50 Pro Miniでecosystem switchState=3書き換え後にゼンゼロ補間が発動するか（fi値が0:-1:0:0:0に戻されないか）、診断のecosystem switchState表示とnamespace、停止/リセットで元のswitchStateに戻るか、設定オフで書き換えないか。

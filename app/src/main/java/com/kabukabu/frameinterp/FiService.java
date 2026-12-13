@@ -7,7 +7,11 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -93,6 +97,17 @@ public class FiService extends IFiService.Stub {
     private volatile long battDumpAt = 0;
     private volatile int dstCap = 0;
     private volatile int hotGuard = 0;
+    // key_frame_interpolation_ecosystem rewrite: on some devices (S50 Pro
+    // Mini) GameCube resets gamecube_frame_interpolation to 0:-1:0:0:0
+    // unless the game's ecosystem switchState is 3.
+    private volatile boolean ecoRewrite = true;
+    private volatile int ecoState = -999; // switchState of current pkg, -999 = unknown
+    private volatile String ecoCheckedFor = "";
+    private volatile String ecoNs = "";
+    private final Map<String, Map<String, Integer>> ecoOriginals = new HashMap<>();
+    private final Set<String> ecoKeyAbsent = new HashSet<>();
+    private final Set<String> ecoAppliedNs = new HashSet<>();
+    private boolean ecoLoaded = false;
     private volatile boolean autoBackground = false;
     private volatile String autoMemResult = "";
     private volatile long pendingUntil = 0;
@@ -128,8 +143,10 @@ public class FiService extends IFiService.Stub {
             }
             boolean newHzLock = o.optBoolean("hzLock", false);
             boolean newSr = o.optBoolean("sr", false);
+            boolean newEco = o.optBoolean("ecoRewrite", true);
             String oldKey = cur == null ? null : cur.key();
-            boolean globalsChanged = newHzLock != hzLock || newSr != srOn;
+            boolean globalsChanged = newHzLock != hzLock || newSr != srOn || newEco != ecoRewrite;
+            ecoRewrite = newEco;
             games = g;
             hzLock = newHzLock;
             srOn = newSr;
@@ -333,6 +350,8 @@ public class FiService extends IFiService.Stub {
             o.put("throttled", throttled);
             o.put("screenOff", screenOff);
             o.put("srOnce", srOnce); o.put("hzOnce", hzOnce);
+            if (ecoState == -999 && !pkg.isEmpty() && !pkg.equals(ecoCheckedFor)) refreshEcoState();
+            o.put("ecoState", ecoState); o.put("ecoNs", ecoNs);
             o.put("autoMem", autoMemResult);
             o.put("pending", pendingUntil > System.currentTimeMillis());
             o.put("session", sessionJson());
@@ -396,6 +415,7 @@ public class FiService extends IFiService.Stub {
         } catch (Exception ignored) {}
     }
     private void restoreSnapshot() {
+        restoreEcosystem();
         File f = new File(SNAPSHOT);
         if (!f.exists()) return;
         try (BufferedReader r = new BufferedReader(new FileReader(f))) {
@@ -421,6 +441,180 @@ public class FiService extends IFiService.Stub {
             } catch (Exception ignored) {}
         }
         return "0";
+    }
+
+
+    // ---- key_frame_interpolation_ecosystem ----
+    // JSON array like [{"pkg":"com.miHoYo.Yuanshen","switchState":3},...].
+    // switchState 3 appears to be the per-game allow flag for frame
+    // interpolation; -1 makes GameCube reset the FI value. The namespace
+    // is not documented, so every namespace holding the key is updated;
+    // if none holds it, it is created in system.
+    private static final String ECO_KEY = "key_frame_interpolation_ecosystem";
+    private static final String[] ECO_NS = {"system", "global", "secure"};
+    private static final String ECO_SNAPSHOT = "/data/local/tmp/originos-memc-ecosystem.json";
+
+    private void loadEcoSnapshot() {
+        if (ecoLoaded) return;
+        ecoLoaded = true;
+        File f = new File(ECO_SNAPSHOT);
+        if (!f.exists()) return;
+        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+            JSONObject o = new JSONObject(r.readLine());
+            JSONArray absent = o.optJSONArray("absent");
+            if (absent != null) for (int i = 0; i < absent.length(); i++) ecoKeyAbsent.add(absent.getString(i));
+            JSONObject orig = o.optJSONObject("originals");
+            if (orig != null) for (java.util.Iterator<String> it = orig.keys(); it.hasNext();) {
+                String ns = it.next();
+                JSONObject m = orig.getJSONObject(ns);
+                Map<String, Integer> map = new HashMap<>();
+                for (java.util.Iterator<String> jt = m.keys(); jt.hasNext();) {
+                    String k = jt.next();
+                    map.put(k, m.isNull(k) ? null : m.getInt(k));
+                }
+                ecoOriginals.put(ns, map);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void saveEcoSnapshot() {
+        try {
+            if (ecoOriginals.isEmpty()) { new File(ECO_SNAPSHOT).delete(); return; }
+            JSONObject o = new JSONObject();
+            o.put("absent", new JSONArray(ecoKeyAbsent));
+            JSONObject orig = new JSONObject();
+            for (Map.Entry<String, Map<String, Integer>> e : ecoOriginals.entrySet()) {
+                JSONObject m = new JSONObject();
+                for (Map.Entry<String, Integer> x : e.getValue().entrySet())
+                    m.put(x.getKey(), x.getValue() == null ? JSONObject.NULL : x.getValue());
+                orig.put(e.getKey(), m);
+            }
+            o.put("originals", orig);
+            try (FileWriter w = new FileWriter(ECO_SNAPSHOT)) { w.write(o.toString()); }
+        } catch (Exception ignored) {}
+    }
+
+    /** Set the current game's ecosystem switchState to 3 in every
+     *  namespace that holds the key (creating it in system if none do).
+     *  Original values are snapshotted for restore. Never throws. */
+    private void applyEcosystem() {
+        if (!ecoRewrite || pkg.isEmpty() || src <= 0) return;
+        try {
+            loadEcoSnapshot();
+            boolean any = false;
+            StringBuilder applied = new StringBuilder();
+            for (String ns : ECO_NS) {
+                if (!ecoAppliedNs.isEmpty() && !ecoAppliedNs.contains(ns)) continue;
+                String raw = get(ns, ECO_KEY);
+                if (raw == null || raw.isEmpty() || raw.equals("null")) continue;
+                any = true;
+                if (updateEcoNs(ns, raw)) {
+                    ecoAppliedNs.add(ns);
+                    if (applied.length() > 0) applied.append(",");
+                    applied.append(ns);
+                }
+            }
+            if (!any) {
+                // No namespace holds the key (yet, or the system deleted
+                // it): create it in system, where the other GameCube
+                // keys live, or back in a namespace we applied to before.
+                String ns = ecoAppliedNs.isEmpty() ? "system" : ecoAppliedNs.iterator().next();
+                ecoAppliedNs.clear();
+                if (updateEcoNs(ns, null)) { ecoAppliedNs.add(ns); applied.append(ns); }
+            }
+            if (applied.length() > 0) { ecoState = 3; ecoNs = applied.toString(); }
+            saveEcoSnapshot();
+        } catch (Throwable ignored) {}
+    }
+
+    /** Returns true when the namespace now has switchState 3 for pkg. */
+    private boolean updateEcoNs(String ns, String raw) {
+        try {
+            JSONArray a = raw == null ? new JSONArray() : new JSONArray(raw);
+            JSONObject entry = null;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject e = a.optJSONObject(i);
+                if (e != null && pkg.equals(e.optString("pkg"))) { entry = e; break; }
+            }
+            Map<String, Integer> orig = ecoOriginals.computeIfAbsent(ns, k -> new HashMap<>());
+            if (!orig.containsKey(pkg)) {
+                if (raw == null) ecoKeyAbsent.add(ns);
+                orig.put(pkg, entry == null ? null : entry.optInt("switchState", -1));
+            }
+            if (entry != null && entry.optInt("switchState", -1) == 3) return true;
+            if (entry == null) { entry = new JSONObject().put("pkg", pkg); a.put(entry); }
+            entry.put("switchState", 3);
+            put(ns, ECO_KEY, a.toString());
+            return true;
+        } catch (Throwable t) { return false; }
+    }
+
+    /** Put every snapshotted switchState back (removing entries and keys
+     *  we created). Called from restoreSnapshot(), so stop/reset/destroy
+     *  and every fiOff() restore it. Never throws. */
+    private void restoreEcosystem() {
+        try {
+            loadEcoSnapshot();
+            if (ecoOriginals.isEmpty()) return;
+            for (Map.Entry<String, Map<String, Integer>> e : ecoOriginals.entrySet()) {
+                String ns = e.getKey();
+                try {
+                    String raw = get(ns, ECO_KEY);
+                    JSONArray a = (raw == null || raw.isEmpty() || raw.equals("null"))
+                            ? new JSONArray() : new JSONArray(raw);
+                    for (Map.Entry<String, Integer> x : e.getValue().entrySet()) {
+                        JSONObject entry = null;
+                        for (int i = 0; i < a.length(); i++) {
+                            JSONObject o = a.optJSONObject(i);
+                            if (o != null && x.getKey().equals(o.optString("pkg"))) { entry = o; break; }
+                        }
+                        if (x.getValue() == null) {
+                            if (entry != null) {
+                                JSONArray b = new JSONArray();
+                                for (int i = 0; i < a.length(); i++)
+                                    if (a.optJSONObject(i) != entry) b.put(a.get(i));
+                                a = b;
+                            }
+                        } else {
+                            if (entry == null) { entry = new JSONObject().put("pkg", x.getKey()); a.put(entry); }
+                            entry.put("switchState", x.getValue());
+                        }
+                    }
+                    if (a.length() == 0 && ecoKeyAbsent.contains(ns)) {
+                        exec("content", "delete", "--uri", "content://settings/" + ns,
+                                "--where", "name='" + ECO_KEY + "'");
+                        exec("settings", "delete", ns, ECO_KEY);
+                    } else {
+                        put(ns, ECO_KEY, a.toString());
+                    }
+                } catch (Throwable ignored) {}
+            }
+            ecoOriginals.clear();
+            ecoKeyAbsent.clear();
+            ecoAppliedNs.clear();
+            ecoState = -999; ecoNs = ""; ecoCheckedFor = "";
+            saveEcoSnapshot();
+        } catch (Throwable ignored) {}
+    }
+
+    /** Read the current pkg's switchState for diagnostics. */
+    private void refreshEcoState() {
+        ecoCheckedFor = pkg;
+        try {
+            for (String ns : ECO_NS) {
+                String raw = get(ns, ECO_KEY);
+                if (raw == null || raw.isEmpty() || raw.equals("null")) continue;
+                JSONArray a = new JSONArray(raw);
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject e = a.optJSONObject(i);
+                    if (e != null && pkg.equals(e.optString("pkg"))) {
+                        ecoState = e.optInt("switchState", -1);
+                        ecoNs = ns;
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private String fiValue() { return "1:3:" + pid + ":" + src + ":" + dst; }
@@ -514,6 +708,7 @@ public class FiService extends IFiService.Stub {
         if (fiSince == 0) fiSince = System.currentTimeMillis();
         saveSnapshot();
         if (src > 0) {
+            applyEcosystem();
             put("system", "gamecube_frame_interpolation", fiValue());
             put("global", "gpu_memc_frame_rate", gpuValue());
         }
@@ -944,6 +1139,9 @@ public class FiService extends IFiService.Stub {
                 throttled = false; src = preThrottleSrc; dst = preThrottleDst;
                 preThrottleSrc = 0; preThrottleDst = 0; fiOn();
             }
+            // The system may revert the ecosystem switchState while the
+            // game runs; re-assert it (no write when already 3).
+            if (src > 0 && ecoRewrite) applyEcosystem();
             if (src > 0 && !gpuValue().equals(get("global", "gpu_memc_frame_rate"))) { conflictCount++; fiOn(); }
         }
         // value check once a second (step runs every 500ms)

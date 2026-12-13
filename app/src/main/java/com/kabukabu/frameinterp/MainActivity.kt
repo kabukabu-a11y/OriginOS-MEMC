@@ -183,6 +183,9 @@ class MainActivity : Activity() {
         root.addView(check("gradualThrottle", false,
             tr("高温時は段階的にモードを下げる（60→120→45→90→30→60）",
                 "Lower the mode step by step when hot (60→120→45→90→30→60)")))
+        root.addView(check("ecoRewrite", true,
+            tr("ecosystemのswitchStateを3に書き換える（補間が戻される端末向け）",
+                "Rewrite ecosystem switchState to 3 (for devices that reset interpolation)")))
         root.addView(check("rootMode", false,
             tr("rootモード（Shizukuなしでsuで動かす）", "Root mode (run via su, no Shizuku)"), push = false))
         // Usage profiles
@@ -459,6 +462,9 @@ class MainActivity : Activity() {
         if (!o.optBoolean("hasFiKey", true)) sb.append("\n").append(tr(
             "gamecube_frame_interpolationキーがまだない（GameCubeの補間を一度使うと作られる）",
             "No gamecube_frame_interpolation key yet (created after using GameCube interpolation once)"))
+        val eco = o.optInt("ecoState", -999)
+        if (eco > -999) sb.append("\n").append(tr("ecosystem switchState: ", "Ecosystem switchState: "))
+            .append(eco).append(" (").append(o.optString("ecoNs")).append(")")
         val sv = o.optString("settingsVia")
         if (sv.isNotEmpty()) sb.append("\n").append(tr("設定読み取り: ", "Settings read via: ")).append(sv)
         val cc = o.optInt("conflictCount")

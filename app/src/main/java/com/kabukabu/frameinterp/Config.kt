@@ -137,6 +137,7 @@ object Config {
             .put("gradualThrottle", p.getBoolean("gradualThrottle", false))
             .put("dstCap", cap)
             .put("hotGuard", p.getInt("hotGuard", 0))
+            .put("ecoRewrite", p.getBoolean("ecoRewrite", true))
             .toString()
     }
 
