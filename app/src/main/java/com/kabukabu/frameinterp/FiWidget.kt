@@ -21,7 +21,10 @@ class FiWidget : AppWidgetProvider() {
         fun views(c: Context): RemoteViews {
             val rv = RemoteViews(c.packageName, R.layout.widget_fi)
             rv.setTextViewText(R.id.widget_status, statusText(c))
-            fun act(action: String, code: Int): PendingIntent = PendingIntent.getService(
+            // getForegroundService: a plain getService start is refused while
+            // the app is in the background (stopped), so Start did nothing.
+            // WatchService calls startForeground first in onStartCommand.
+            fun act(action: String, code: Int): PendingIntent = PendingIntent.getForegroundService(
                 c, code, Intent(c, WatchService::class.java).setAction(action),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             rv.setOnClickPendingIntent(R.id.widget_start, act(WatchService.ACTION_START, 41))

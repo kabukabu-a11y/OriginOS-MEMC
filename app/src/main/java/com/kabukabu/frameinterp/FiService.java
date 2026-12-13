@@ -652,6 +652,16 @@ public class FiService extends IFiService.Stub {
 
     /** Highest real pair with dst<=120 whose src does not exceed the current
      *  src (60->120, 55/48->45->90). */
+    /** Highest mode whose output is within cap and whose input does not
+     *  rise. throttleMode() always caps at 120, so it cannot honour the
+     *  "out" profile's 90fps cap. */
+    static int[] capMode(int[] m, int cap) {
+        if (cap <= 0 || m[1] <= cap) return m;
+        int[] best = {30, 60};
+        for (int[] x : MODES) if (x[1] <= cap && x[0] <= m[0] && x[1] > best[1]) best = x;
+        return best;
+    }
+
     static int[] throttleMode(int src) {
         int[] best = {30, 60};
         for (int[] m : MODES) if (m[1] <= 120 && m[0] <= src && m[1] > best[1]) best = m;
@@ -749,7 +759,8 @@ public class FiService extends IFiService.Stub {
                 // Remembered auto result: start right away with last time's
                 // mode and re-measure in the background; only switch if the
                 // new measurement is clearly different.
-                src = pick.autoSrc; dst = pick.autoDst;
+                int[] mm = capMode(new int[]{pick.autoSrc, pick.autoDst}, dstCap);
+                src = mm[0]; dst = mm[1];
                 baseSrc = src; baseDst = dst;
                 autoSince = System.currentTimeMillis(); lastFps = -1;
                 autoDelayUntil = autoSince + pick.autoDelay * 1000L;
@@ -837,10 +848,13 @@ public class FiService extends IFiService.Stub {
                 if (!foregroundMatches()) return leaveGame();
                 int fps = autoSamples.isEmpty() ? lastFps : autoSamples.get(autoSamples.size()-1);
                 int[] m = autoMode(fps);
-                if (dstCap > 0 && m[1] > dstCap) m = throttleMode(m[0]);
+                // Remember the uncapped result so a profile cap does not
+                // carry over into other profiles; apply the cap afterwards.
+                String memResult = pkg + "|" + m[0] + "|" + m[1];
+                m = capMode(m, dstCap);
                 autoSince = 0;
                 if (!measure && !sessionFps) setTimestats(false);
-                autoMemResult = pkg + "|" + m[0] + "|" + m[1];
+                autoMemResult = memResult;
                 if (autoBackground) {
                     autoBackground = false;
                     // Already running on the remembered mode: only switch
@@ -945,7 +959,11 @@ public class FiService extends IFiService.Stub {
      *  base mode when the condition clears. Called under lock; writes FI
      *  itself when it changes the mode. */
     private void applyPowerMode() {
-        if (cur == null || src <= 0 || paused || screenOff) return;
+        // While thermally throttled the step-down owns the mode; switching
+        // to the charging/base mode here would undo it while still hot.
+        // The throttle restore puts the pre-throttle mode back, and the next
+        // call adjusts from there.
+        if (cur == null || src <= 0 || paused || screenOff || throttled) return;
         readBatteryLevel();
         boolean wantBatt = batteryLow() && cur.battDst > 0;
         boolean wantCharge = charging && cur.chargeDst > 0 && !wantBatt;
@@ -969,7 +987,8 @@ public class FiService extends IFiService.Stub {
     /** Resume after a hot/battery pause; auto games re-measure if needed. */
     private void resumeAfterPause() {
         if (cur != null && cur.auto() && src == 0 && cur.autoDst > 0) {
-            src = cur.autoSrc; dst = cur.autoDst; baseSrc = src; baseDst = dst;
+            int[] mm = capMode(new int[]{cur.autoSrc, cur.autoDst}, dstCap);
+            src = mm[0]; dst = mm[1]; baseSrc = src; baseDst = dst;
             battLowered = false; chargeModeOn = false;
             applyPowerMode();
             fiOn();

@@ -20,6 +20,7 @@ object I18n {
         "Shizukuの許可が必要" to arrayOf("需要Shizuku权限", "Perlu izin Shizuku", "Shizuku अनुमति चाहिए", "Permissão do Shizuku necessária", "Se necesita permiso de Shizuku", "Нужно разрешение Shizuku"),
         "Shizukuの許可を出したら、もう一度「開始」を押してね" to arrayOf("授予Shizuku权限后，再点一次“开始”", "Setelah memberi izin Shizuku, ketuk Mulai lagi", "Shizuku अनुमति देने के बाद फिर से शुरू दबाएँ", "Após conceder permissão ao Shizuku, toque em Iniciar novamente", "Tras conceder permiso a Shizuku, toca Iniciar otra vez", "После выдачи разрешения Shizuku нажмите «Старт» ещё раз"),
         "Shizuku切断。再接続待ち" to arrayOf("Shizuku已断开，等待重连", "Shizuku terputus. Menunggu sambung ulang", "Shizuku डिस्कनेक्ट। पुनः कनेक्शन की प्रतीक्षा", "Shizuku desconectado. Aguardando reconexão", "Shizuku desconectado. Esperando reconexión", "Shizuku отключён. Ожидание переподключения"),
+        "root接続が切れた。再接続待ち" to arrayOf("root连接已断开，等待重连", "Koneksi root terputus. Menunggu sambung ulang", "Root कनेक्शन टूटा। पुनः कनेक्शन की प्रतीक्षा", "Conexão root perdida. Aguardando reconexão", "Conexión root perdida. Esperando reconexión", "Root-соединение потеряно. Ожидание переподключения"),
         "「アプリを追加」から対象を選んでね" to arrayOf("从“添加应用”选择目标", "Pilih target dari Tambah aplikasi", "ऐप जोड़ें से लक्ष्य चुनें", "Escolha em Adicionar app", "Elige en Añadir app", "Выберите в «Добавить приложение»"),
         "なし" to arrayOf("无", "Tidak ada", "कोई नहीं", "Nenhum", "Ninguno", "Нет"),
         "アプリを追加" to arrayOf("添加应用", "Tambah aplikasi", "ऐप जोड़ें", "Adicionar app", "Añadir app", "Добавить приложение"),

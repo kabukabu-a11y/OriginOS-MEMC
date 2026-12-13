@@ -181,7 +181,9 @@ class WatchService : Service() {
             service = null
             running = false
             status = null
-            message = tr("Shizuku切断。再接続待ち", "Shizuku disconnected. Waiting to reconnect")
+            message = if (rootMode(this@WatchService))
+                tr("root接続が切れた。再接続待ち", "Root connection lost. Waiting to reconnect")
+            else tr("Shizuku切断。再接続待ち", "Shizuku disconnected. Waiting to reconnect")
             notifyDisconnected()
             updateTile(); FiWidget.refresh(this@WatchService)
         }
@@ -190,9 +192,13 @@ class WatchService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
 
     private val binderListener = Shizuku.OnBinderReceivedListener {
+        if (rootMode(this)) return@OnBinderReceivedListener
         if (Config.prefs(this).getBoolean("desiredRunning", false) && service == null) start()
     }
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        // Root mode does not use Shizuku: its death must not drop a healthy
+        // RootService connection (tick would then re-bind the same conn).
+        if (rootMode(this)) return@OnBinderDeadListener
         service = null; running = false; status = null
         if (Config.prefs(this).getBoolean("desiredRunning", false) &&
             !Config.prefs(this).getBoolean("manualStop", false)) notifyDisconnected()
