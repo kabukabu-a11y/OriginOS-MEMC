@@ -15,7 +15,7 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 - One-tap reset to restore stock settings; original values are also restored on the next start if the app or Shizuku was killed mid-game
 - Instant foreground-app detection via an accessibility service (optional; falls back to dumpsys)
 - Export / import settings as JSON, and copy diagnostics for bug reports
-- English and Japanese UI
+- UI in Japanese, English, Simplified Chinese, Indonesian, Hindi, Portuguese, Spanish and Russian
 
 ## Requirements
 
@@ -34,7 +34,7 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 
 ## Credits
 
-- Interpolation mechanism inspired by [SolCube](https://github.com/HerrKaizer/SolCube).
+- The frame interpolation mechanism and the FPS/temperature reading code are based on [SolCube](https://github.com/HerrKaizer/SolCube) by HerrKaizer.
 - Refresh-rate lock based on [vivo-HighRefresh-NoRoot](https://github.com/AndroPlus-org/vivo-HighRefresh-NoRoot) (MIT License).
 
 ---
@@ -54,7 +54,7 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 - 「元に戻す」ボタンで設定を初期状態へ復元。ゲーム中にアプリやShizukuが落ちても、次の起動時に元の値へ戻す
 - ユーザー補助による前面アプリの即時検出（任意。オフならdumpsysで確認）
 - 設定のJSON書き出し・読み込み、Issue用の診断情報コピー
-- 日本語・英語UI
+- 日本語・英語・簡体字中国語・インドネシア語・ヒンディー語・ポルトガル語・スペイン語・ロシア語UI
 
 ## 必要なもの
 
@@ -70,3 +70,8 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 - 一部のゲームで144フレーム補間モード（48→144）が動かない場合があります。48fpsの3倍補間は処理的に難しい可能性があります。その場合は60→120など別のモードを試してください。
 - 「補間中はリフレッシュレートも固定」は初期状態でオフです。一部のゲームで補間が効かなくなる指摘があるためです。この設定は画面Hzを固定するだけで、オフでも補間自体は動きます。
 - 完全に安定して動作するわけではありません。効かない場合は端末の再起動やアプリの入れ直しで動く可能性はありますが、あくまで可能性です。
+
+## クレジット
+
+- フレーム補間の仕組みとFPS/温度読み取りのコードは、HerrKaizer氏の [SolCube](https://github.com/HerrKaizer/SolCube) 由来です。
+- リフレッシュレート固定は [vivo-HighRefresh-NoRoot](https://github.com/AndroPlus-org/vivo-HighRefresh-NoRoot)（MIT License）がベースです。

@@ -7,6 +7,8 @@ import android.service.quicksettings.TileService
 
 class FiTileService : TileService() {
     companion object { @Volatile var subtitle = "" }
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingStop: Runnable? = null
 
     override fun onStartListening() { refresh() }
 
@@ -28,9 +30,23 @@ class FiTileService : TileService() {
             }
         }
         if (!WatchService.shizukuReady()) { openApp(); return }
-        val action = if (WatchService.running) WatchService.ACTION_STOP else WatchService.ACTION_START
-        if (!WatchService.send(this, action)) { openApp(); return }
-        WatchService.running = action == WatchService.ACTION_START
-        refresh()
+        if (!WatchService.running) {
+            if (!WatchService.send(this, WatchService.ACTION_START)) { openApp(); return }
+            WatchService.running = true; refresh(); return
+        }
+        // Running: single tap stops (after a short wait), double tap cycles mode.
+        val pending = pendingStop
+        if (pending != null) {
+            handler.removeCallbacks(pending); pendingStop = null
+            WatchService.send(this, WatchService.ACTION_CYCLE)
+            return
+        }
+        val r = Runnable {
+            pendingStop = null
+            if (!WatchService.send(this, WatchService.ACTION_STOP)) { openApp(); return@Runnable }
+            WatchService.running = false; refresh()
+        }
+        pendingStop = r
+        handler.postDelayed(r, 700)
     }
 }

@@ -6,7 +6,26 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-fun tr(ja: String, en: String) = if (Locale.getDefault().language == "ja") ja else en
+fun tr(ja: String, en: String): String {
+    val lang = Locale.getDefault().language
+    if (lang == "ja") return ja
+    val idx = when (lang) {
+        "zh" -> 0; "id", "in" -> 1; "hi" -> 2; "pt" -> 3; "es" -> 4; "ru" -> 5
+        else -> return en
+    }
+    I18n.table[ja]?.getOrNull(idx)?.let { return it }
+    // Template strings: numbers in the source become '#' in the table key.
+    val nums = Regex("[0-9]+(?:\\.[0-9]+)?").findAll(ja).map { it.value }.toList()
+    if (nums.isNotEmpty()) {
+        val key = ja.replace(Regex("[0-9]+(?:\\.[0-9]+)?"), "#")
+        I18n.table[key]?.getOrNull(idx)?.let { tpl ->
+            var out = tpl
+            for (n in nums) out = out.replaceFirst("#", n)
+            return out
+        }
+    }
+    return en
+}
 
 /** One place that builds what FiService gets, so the app and the tile send the same thing. */
 object Config {
@@ -44,6 +63,8 @@ object Config {
             .put("hot", p.getInt("hot", 450))
             .put("hotSource", p.getString("hotSource", "battery"))
             .put("manualHz", p.getInt("manualHz", 0))
+            .put("battStop", p.getInt("battStop", 0))
+            .put("chargingOnly", p.getBoolean("chargingOnly", false))
             .toString()
     }
 

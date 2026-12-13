@@ -36,6 +36,9 @@ class WatchService : Service() {
         const val ACTION_STOP = "stop"
         const val ACTION_PUSH = "push"
         const val ACTION_RESET = "reset"
+        const val ACTION_PAUSE_ONCE = "pause_once"
+        const val ACTION_CYCLE = "cycle_mode"
+        const val ACTION_BOOT = "boot_start"
 
         @Volatile var service: IFiService? = null
         @Volatile var running = false
@@ -45,7 +48,7 @@ class WatchService : Service() {
 
         fun args(pkg: String): Shizuku.UserServiceArgs =
             Shizuku.UserServiceArgs(ComponentName(pkg, FiService::class.java.name))
-                .daemon(false).processNameSuffix("fi").debuggable(false).version(3)
+                .daemon(false).processNameSuffix("fi").debuggable(false).version(4)
 
         fun shizukuReady(): Boolean = try {
             Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -74,6 +77,7 @@ class WatchService : Service() {
     private var overlayView: TextView? = null
     private var pillView: TextView? = null
     private var lastTile = ""
+    private var lastConflictPid = 0
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -86,24 +90,41 @@ class WatchService : Service() {
         }
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
+            running = false
+            status = null
+            message = tr("Shizuku切断。再接続待ち", "Shizuku disconnected. Waiting to reconnect")
             updateTile()
         }
     }
 
     override fun onBind(i: Intent?): IBinder? = null
 
+    private val binderListener = Shizuku.OnBinderReceivedListener {
+        if (Config.prefs(this).getBoolean("desiredRunning", false) && service == null) start()
+    }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        service = null; running = false; status = null; updateTile()
+    }
+
     override fun onCreate() {
         super.onCreate()
+        try { Shizuku.addBinderReceivedListener(binderListener) } catch (_: Throwable) {}
+        try { Shizuku.addBinderDeadListener(binderDeadListener) } catch (_: Throwable) {}
         handler.post(poll)
+        checkUpdate()
     }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         startForeground(2, buildNotification(tr("OriginOS-MEMC 待機中", "OriginOS-MEMC idle"), null))
         when (i?.action) {
-            ACTION_START -> start()
+            ACTION_START -> { Config.prefs(this).edit().putBoolean("manualStop", false).apply(); start() }
+            ACTION_BOOT -> if (Config.prefs(this).getBoolean("autoStart", false) &&
+                !Config.prefs(this).getBoolean("manualStop", false)) start()
             ACTION_STOP -> stop()
             ACTION_PUSH -> push(this)
             ACTION_RESET -> reset()
+            ACTION_PAUSE_ONCE -> Thread { try { service?.pauseOnce() } catch (_: Exception) {} }.start()
+            ACTION_CYCLE -> Thread { try { service?.cycleMode() } catch (_: Exception) {} }.start()
         }
         return START_STICKY
     }
@@ -125,7 +146,7 @@ class WatchService : Service() {
             message = tr("接続に失敗: ", "Connect failed: ") + e.message; return
         }
         running = true
-        Config.prefs(this).edit().putBoolean("running", true).apply()
+        Config.prefs(this).edit().putBoolean("running", true).putBoolean("desiredRunning", true).apply()
         message = tr("接続中…", "Connecting…")
         updateTile()
     }
@@ -139,10 +160,13 @@ class WatchService : Service() {
         service = null
         running = false
         status = null
-        Config.prefs(this).edit().putBoolean("running", false).apply()
+        Config.prefs(this).edit().putBoolean("running", false)
+            .putBoolean("desiredRunning", false).putBoolean("manualStop", true).apply()
         message = tr("停止中", "Stopped")
         removeOverlay()
         updateTile()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun reset() {
@@ -150,7 +174,6 @@ class WatchService : Service() {
         val s = service
         Thread {
             try { s?.reset() } catch (_: Exception) {}
-            Rms.release()
             // Keep the app list, but resend it after the reset.
             handler.postDelayed({ push(this) }, 1500)
         }.start()
@@ -167,7 +190,8 @@ class WatchService : Service() {
 
     private fun tick() {
         val p = Config.prefs(this)
-        if (service == null && !running && p.getBoolean("autoStart", false) && shizukuReady()) start()
+        if (service == null && !running && p.getBoolean("desiredRunning", false) &&
+            !p.getBoolean("manualStop", false) && shizukuReady()) start()
         val s = service
         if (s == null) { status = null; updateOverlay(null); updateTile(); return }
 
@@ -203,6 +227,28 @@ class WatchService : Service() {
             showPill("$src→$dst", tr("フレーム補間", "Frame interpolation"))
         }
         if (pid == 0) lastNotifiedPid = 0
+        val last = o.optString("lastSession")
+        if (last.isNotEmpty() && last != p.getString("lastSessionSeen", "")) {
+            p.edit().putString("lastSessionSeen", last).apply()
+            val arr = try { org.json.JSONArray(p.getString("sessions", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+            arr.put(JSONObject(last))
+            while (arr.length() > 20) arr.remove(0)
+            p.edit().putString("sessions", arr.toString()).apply()
+        }
+        if (o.optBoolean("conflict") && pid != 0 && pid != lastConflictPid) {
+            lastConflictPid = pid
+            val n = Notification.Builder(this, "fi").also { channel() }
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(tr("競合の可能性", "Possible conflict"))
+                .setContentText(tr("補間設定が他のアプリ（SolCube/HiHz/GameCube）に上書きされている。止めてから再試行して",
+                    "Interpolation settings are being overwritten by another app (SolCube/HiHz/GameCube). Stop it and retry"))
+                .setAutoCancel(true).build()
+            getSystemService(NotificationManager::class.java).notify(3, n)
+        }
+        if (o.optBoolean("compatMaybe")) message = tr("非対応端末の可能性（MEMC/rmsが見つからない）",
+            "Possibly unsupported device (no MEMC/rms found)")
+        val cfgErr = o.optString("configError")
+        if (cfgErr.isNotEmpty()) message = tr("設定エラー: ", "Config error: ") + cfgErr
         updateOverlay(o)
         updateTile()
         if (p.getBoolean("running", false) != running) p.edit().putBoolean("running", running).apply()
@@ -227,10 +273,15 @@ class WatchService : Service() {
     }
 
     private fun notifyFi(label: String, src: Int, dst: Int) {
+        fun act(action: String, code: Int) = PendingIntent.getService(this, code,
+            Intent(this, WatchService::class.java).setAction(action),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(this, "fi").also { channel() }
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(tr("フレーム補間ON", "Frame interpolation on"))
             .setContentText("$label $src→${dst}fps")
+            .addAction(Notification.Action.Builder(null, tr("今回だけオフ", "Off this time"), act(ACTION_PAUSE_ONCE, 11)).build())
+            .addAction(Notification.Action.Builder(null, tr("モード切替", "Switch mode"), act(ACTION_CYCLE, 12)).build())
             .setAutoCancel(true)
             .build()
         getSystemService(NotificationManager::class.java).notify(1, n)
@@ -272,7 +323,7 @@ class WatchService : Service() {
             if (p.getBoolean("showCpuTemp", true) && cpuT > 0) append(" CPU ").append(cpuT).append("℃")
             if (p.getBoolean("showGpuTemp", true) && gpuT > 0) append(" GPU ").append(gpuT).append("℃")
             if (p.getBoolean("showBattTemp", true)) append(" ").append(o.optInt("battery") / 10).append("℃")
-            if (p.getBoolean("showHz", true)) append(" ").append(Rms.rate().toInt()).append("Hz")
+            if (p.getBoolean("showHz", true)) append(" ").append(o.optInt("hz")).append("Hz")
         }
     }
 
@@ -285,20 +336,38 @@ class WatchService : Service() {
         val text = overlayText(o!!)
         val tv = overlayView ?: TextView(this).apply {
             setTextColor(Color.WHITE)
-            setBackgroundColor(0x66000000)
             setPadding(16, 8, 16, 8)
-            textSize = 13f
             maxLines = 1
-        }.also {
+        }.also { view ->
             val lp = WindowManager.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 120 }
+            ).apply { gravity = Gravity.TOP or Gravity.START
+                x = p.getInt("overlayX", 24); y = p.getInt("overlayY", 120) }
+            var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
+            view.setOnTouchListener { v, ev ->
+                when (ev.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> { downX = ev.rawX; downY = ev.rawY; startX = lp.x; startY = lp.y; true }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        lp.x = startX + (ev.rawX - downX).toInt()
+                        lp.y = startY + (ev.rawY - downY).toInt()
+                        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        Config.prefs(this).edit().putInt("overlayX", lp.x).putInt("overlayY", lp.y).apply(); true
+                    }
+                    else -> false
+                }
+            }
             it.text = text
             try { wm.addView(it, lp); overlayView = it } catch (_: Exception) { return }
         }
+        tv.textSize = p.getInt("overlaySize", 13).toFloat()
+        val alpha = p.getInt("overlayAlpha", 40)
+        tv.setBackgroundColor(android.graphics.Color.argb(alpha * 255 / 100, 0, 0, 0))
         if (tv.text != text) {
             tv.text = text
             try { wm.updateViewLayout(tv, tv.layoutParams) } catch (_: Exception) {}
@@ -308,6 +377,44 @@ class WatchService : Service() {
     private fun removeOverlay() {
         overlayView?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
         overlayView = null
+    }
+
+    // ---- update check ----
+    private fun checkUpdate() {
+        Thread {
+            try {
+                val conn = java.net.URL("https://api.github.com/repos/kabukabu-a11y/OriginOS-MEMC/releases/latest")
+                    .openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 8000; conn.readTimeout = 8000
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                val body = conn.inputStream.bufferedReader().readText()
+                val tag = JSONObject(body).optString("tag_name").removePrefix("v")
+                val cur = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+                fun parts(v: String) = v.split(".").map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+                val a = parts(tag); val b = parts(cur)
+                var newer = false
+                for (i in 0 until maxOf(a.size, b.size)) {
+                    val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
+                    if (x != y) { newer = x > y; break }
+                }
+                if (newer && tag.isNotEmpty()) {
+                    Config.prefs(this).edit().putString("updateAvailable", tag).apply()
+                    handler.post {
+                        message = tr("新しいバージョン v$tag がある", "New version v$tag available")
+                        val n = Notification.Builder(this, "fi").also { channel() }
+                            .setSmallIcon(R.drawable.ic_notification)
+                            .setContentTitle("OriginOS-MEMC v$tag")
+                            .setContentText(tr("新しいバージョンが出ている", "A new version is available"))
+                            .setContentIntent(PendingIntent.getActivity(this, 21,
+                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+                                    "https://github.com/kabukabu-a11y/OriginOS-MEMC/releases/latest")),
+                                PendingIntent.FLAG_IMMUTABLE))
+                            .setAutoCancel(true).build()
+                        getSystemService(NotificationManager::class.java).notify(4, n)
+                    }
+                }
+            } catch (_: Exception) {}
+        }.start()
     }
 
     // ---- pill ----

@@ -13,7 +13,7 @@ jobs:
           script: |
             const text = ((context.payload.issue.title || '') + ' ' + (context.payload.issue.body || '')).toLowerCase();
             const tips = [];
-            const has = (...ws) => ws.some(w => text.includes(w));
+            const has = (...ws) => ws.some(w => /^[a-z0-9 ]+$/.test(w) ? new RegExp('\\b' + w.replace(/ /g, '\\s+') + '\\b').test(text) : text.includes(w));
             if (has('shizuku', '権限', 'permission')) tips.push('- Shizukuを起動し直し、アプリに権限が付いているか確認してください。ワイヤレスデバッグの再ペアリングが必要な場合があります。');
             if (has('効かない', 'きかない', '動かない', 'not work', '補間されない', 'fpsが上がらない')) tips.push('- vivo HiHz / SolCubeのフレーム補間がONだと競合します。止めてから再試行してください。', '- MEMCチップ非搭載機（vivo X300/X200無印など）では補間自体が動きません。', '- ゲーム側のfps設定がモードの入力fpsと合っているか確認してください（例: 60→120ならゲーム60fps）。');
             if (has('hz', 'リフレッシュ', '固定', 'refresh')) tips.push('- 「補間中はリフレッシュレートも固定」を一度OFFにして補間だけ効くか切り分けてください。');

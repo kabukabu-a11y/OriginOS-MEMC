@@ -120,8 +120,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     prefs.edit().putInt("manualHz", hz).apply()
                     WatchService.push(this@MainActivity)
-                    statusView.text = if (Rms.vote(hz)) tr("${hz}Hz固定中", "Locked at ${hz}Hz")
-                        else tr("rmsに接続できない", "Cannot reach rms")
+                    statusView.text = tr("${hz}Hz固定を送信", "Sent ${hz}Hz lock")
                 }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -129,7 +128,7 @@ class MainActivity : Activity() {
             text = tr("解除", "Off")
             setOnClickListener {
                 prefs.edit().putInt("manualHz", 0).apply()
-                WatchService.push(this@MainActivity); Rms.release()
+                WatchService.push(this@MainActivity)
                 statusView.text = tr("Hz固定を解除", "Hz lock released")
             }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -138,7 +137,6 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = tr("元に戻す（Hz固定・補間・超解像を全部解除）", "Reset (release Hz lock, interpolation and SR)")
             setOnClickListener {
-                Rms.release()
                 WatchService.send(this@MainActivity, WatchService.ACTION_RESET)
                 statusView.text = tr("解除した", "Reset done")
             }
@@ -155,6 +153,54 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = tr("前面アプリ検出をオン（ユーザー補助・Shizuku）", "Turn on app detection (accessibility, Shizuku)")
             setOnClickListener { enableAccessibility() }
+        })
+
+        // Battery conditions
+        root.addView(check("chargingOnly", false, tr("充電中だけ補間する", "Interpolate only while charging")))
+        val battLabel = TextView(this).apply { setPadding(0, 16, 0, 0) }
+        fun battText() {
+            val v = prefs.getInt("battStop", 0)
+            battLabel.text = tr("電池残量で停止: ", "Stop at battery level: ") +
+                (if (v == 0) tr("なし", "off") else "$v%")
+        }
+        battText(); root.addView(battLabel)
+        root.addView(SeekBar(this).apply {
+            max = 10; progress = prefs.getInt("battStop", 0) / 5
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
+                    prefs.edit().putInt("battStop", pr * 5).apply(); battText(); WatchService.push(this@MainActivity)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+        // Overlay adjust
+        root.addView(TextView(this).apply {
+            text = tr("オーバーレイはドラッグで移動できる", "Drag the overlay to move it"); setPadding(0, 16, 0, 0)
+        })
+        val ovLabel = TextView(this)
+        fun ovText() { ovLabel.text = tr("オーバーレイ文字サイズ: ", "Overlay text size: ") + prefs.getInt("overlaySize", 13) +
+            " / " + tr("背景の濃さ: ", "Background opacity: ") + prefs.getInt("overlayAlpha", 40) + "%" }
+        ovText(); root.addView(ovLabel)
+        root.addView(SeekBar(this).apply {
+            max = 12; progress = prefs.getInt("overlaySize", 13) - 10
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
+                    prefs.edit().putInt("overlaySize", 10 + pr).apply(); ovText()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+        root.addView(SeekBar(this).apply {
+            max = 10; progress = prefs.getInt("overlayAlpha", 40) / 10
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
+                    prefs.edit().putInt("overlayAlpha", pr * 10).apply(); ovText()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
         })
 
         // Sharing
@@ -180,6 +226,21 @@ class MainActivity : Activity() {
         })
         diagView = TextView(this).apply { setPadding(0, 24, 0, 0); textSize = 13f }
         root.addView(diagView)
+        root.addView(TextView(this).apply {
+            text = tr("フレーム補間とFPS/温度読み取りの仕組みは SolCube（HerrKaizer）由来です。",
+                "Frame interpolation and FPS/temperature reading are based on SolCube by HerrKaizer.")
+            setPadding(0, 24, 0, 0); textSize = 13f
+        })
+        root.addView(Button(this).apply {
+            text = "SolCube (GitHub)"
+            setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/HerrKaizer/SolCube"))) }
+        })
+        val upd = prefs.getString("updateAvailable", "") ?: ""
+        if (upd.isNotEmpty()) root.addView(Button(this).apply {
+            text = tr("新しいバージョン v$upd がある（GitHub）", "New version v$upd available (GitHub)")
+            setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://github.com/kabukabu-a11y/OriginOS-MEMC/releases/latest"))) }
+        })
 
         setContentView(ScrollView(this).apply { addView(root) })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
@@ -226,7 +287,8 @@ class MainActivity : Activity() {
 
     private fun diagText(): String {
         val sb = StringBuilder()
-        sb.append(tr("現在のHz: ", "Current Hz: ")).append(Rms.rate()).append("\n")
+        val st0 = WatchService.status
+        sb.append(tr("現在のHz: ", "Current Hz: ")).append(st0?.optInt("hz") ?: 0).append("\n")
         sb.append("Shizuku: ").append(if (Shizuku.pingBinder()) tr("起動中", "running") else tr("停止", "stopped")).append("\n")
         sb.append(tr("前面アプリ検出: ", "App detection: "))
             .append(if (AppSwitchService.instance != null) tr("ユーザー補助", "accessibility") else "dumpsys").append("\n")
@@ -247,7 +309,27 @@ class MainActivity : Activity() {
         if (gpuT > 0) sb.append(" GPU: ").append(gpuT).append("℃")
         val fps = o.optInt("fps", -1)
         if (fps >= 0) sb.append("\nFPS: ").append(fps)
-        if (o.optBoolean("paused")) sb.append(tr("（高温停止中）", " (paused: hot)"))
+        if (o.optBoolean("paused")) sb.append(tr("（一時停止中: ", " (paused: ")).append(o.optString("pauseReason")).append(")")
+        if (o.optBoolean("compatMaybe")) sb.append("\n").append(tr("非対応端末の可能性（MEMC/rmsが見つからない）", "Possibly unsupported device (no MEMC/rms found)"))
+        val cc = o.optInt("conflictCount")
+        if (cc > 0) sb.append("\n").append(tr("競合による上書き回数: ", "Conflict overwrites: ")).append(cc)
+        val ce = o.optString("configError")
+        if (ce.isNotEmpty()) sb.append("\n").append(tr("設定エラー: ", "Config error: ")).append(ce)
+        if (o.optBoolean("throttled")) sb.append("\n").append(tr("高温のためモードを下げている", "Mode lowered due to heat"))
+        sb.append("\n").append(tr("電池: ", "Battery: ")).append(o.optInt("battLevel")).append("%")
+        if (o.optBoolean("charging")) sb.append(tr("（充電中）", " (charging)"))
+        val sessions = try { org.json.JSONArray(prefs.getString("sessions", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        if (sessions.length() > 0) {
+            sb.append("\n\n").append(tr("プレイ記録（新しい順）", "Play sessions (newest first)"))
+            for (i in sessions.length() - 1 downTo maxOf(0, sessions.length() - 5)) {
+                val x = sessions.getJSONObject(i)
+                sb.append("\n").append(x.optString("pkg")).append(" ").append(x.optInt("src")).append("→").append(x.optInt("dst"))
+                    .append(" avg ").append(x.optInt("avgFps")).append("fps")
+                    .append(" max ").append(x.optDouble("maxTemp")).append("℃")
+                    .append(" ").append(x.optLong("fiSec")).append("s")
+                    .append(tr(" 高温停止", " hot-stops ")).append(x.optInt("hotStops"))
+            }
+        }
         return sb.toString()
     }
 
@@ -307,7 +389,7 @@ class MainActivity : Activity() {
             if (entries.any { it.pkg == pkg }) continue
             val label = try {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-            } catch (_: Exception) { pkg }
+            } catch (_: Exception) { continue } // installed apps only
             entries.add(Entry(pkg, label, src, dst)); added++
         }
         changed()
@@ -456,6 +538,7 @@ class MainActivity : Activity() {
             .sortedBy { it.second.lowercase() }
         val search = EditText(this).apply { hint = tr("検索", "Search") }
         val list = ListView(this)
+        var filtered = apps
         val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, apps.map { it.second }.toMutableList())
         list.adapter = adapter
         val box = LinearLayout(this).apply {
@@ -465,13 +548,16 @@ class MainActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this).setTitle(tr("アプリを選択", "Choose an app")).setView(box).create()
         search.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) { adapter.filter.filter(s) }
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val q = s?.toString()?.lowercase() ?: ""
+                filtered = if (q.isEmpty()) apps else apps.filter { it.second.lowercase().contains(q) || it.first.lowercase().contains(q) }
+                adapter.clear(); adapter.addAll(filtered.map { it.second }); adapter.notifyDataSetChanged()
+            }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         list.setOnItemClickListener { _, _, pos, _ ->
-            val label = adapter.getItem(pos)
-            val app = apps.first { it.second == label }
+            val app = filtered[pos]
             if (entries.none { it.pkg == app.first }) {
                 entries.add(Entry(app.first, app.second, 60, 120))
                 changed()

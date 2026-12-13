@@ -53,12 +53,33 @@ public class FiService extends IFiService.Stub {
     private volatile long autoSince = 0;
     private volatile boolean timestatsOn = false;
     private boolean configured = false;
+    private final Object lock = new Object();
+    private volatile String configError = "";
+    private volatile int conflictCount = 0;
+    private volatile int skipPid = 0;
+    private volatile int battStop = 0;
+    private volatile boolean chargingOnly = false;
+    private volatile int battLevel = -1;
+    private volatile boolean charging = false;
+    private volatile String pauseReason = "";
+    private volatile boolean compatChecked = false, hasFiKey = false, hasRms = false;
+    private volatile String brand = "";
+    private Context ctx;
+    // play-session stats
+    private volatile long sessionStart = 0, fiMillis = 0, fiSince = 0;
+    private volatile long fpsSum = 0; private volatile int fpsSamples = 0;
+    private volatile int maxTemp = 0, hotStops = 0;
+    private volatile String lastSession = "";
+    private volatile boolean throttled = false;
+    private final java.util.List<Integer> autoSamples = new ArrayList<>();
 
     public FiService() {}
-    public FiService(Context ctx) {}
+    public FiService(Context ctx) { this.ctx = ctx; }
 
-    @Override public synchronized void configure(String json) throws RemoteException {
+    @Override public void configure(String json) throws RemoteException {
+      synchronized (lock) {
         try {
+            if (!compatChecked) checkCompat();
             if (!configured) { configured = true; restoreSnapshot(); }
             JSONObject o = new JSONObject(json);
             List<Game> g = new ArrayList<>();
@@ -82,6 +103,8 @@ public class FiService extends IFiService.Stub {
             hotLimit = o.optInt("hot", 450);
             hotSource = o.optString("hotSource", "battery");
             manualHz = o.optInt("manualHz", 0);
+            battStop = o.optInt("battStop", 0);
+            chargingOnly = o.optBoolean("chargingOnly", false);
             // Turn off what is running when its entry was removed or changed;
             // otherwise the old values would stay written.
             if (pid != 0) {
@@ -90,7 +113,37 @@ public class FiService extends IFiService.Stub {
                 if (!same || globalsChanged) { fiOff(); pid = 0; cur = null; pkg = ""; paused = false; }
             }
             if (loop == null) { loop = new Thread(this::run, "fi-loop"); loop.start(); }
-        } catch (Exception ignored) {}
+            configError = "";
+        } catch (Exception e) {
+            configError = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+      }
+    }
+
+    private void checkCompat() {
+        compatChecked = true;
+        String v = get("system", "gamecube_frame_interpolation");
+        hasFiKey = v != null && !v.isEmpty() && !v.equals("null");
+        hasRms = Rms.binder() != null;
+        brand = exec("getprop", "ro.product.brand");
+    }
+
+    @Override public void pauseOnce() throws RemoteException {
+        synchronized (lock) {
+            if (pid != 0) { skipPid = pid; endSession(); fiOff(); pid = 0; cur = null; pkg = ""; paused = false; }
+        }
+    }
+
+    private static final int[][] MODES = {{30,60},{45,90},{48,144},{55,165},{60,120},{60,180}};
+    @Override public void cycleMode() throws RemoteException {
+        synchronized (lock) {
+            if (pid == 0 || src <= 0) return;
+            int idx = 0;
+            for (int i = 0; i < MODES.length; i++) if (MODES[i][0] == src && MODES[i][1] == dst) idx = i;
+            int[] m = MODES[(idx + 1) % MODES.length];
+            src = m[0]; dst = m[1];
+            fiOn();
+        }
     }
 
     @Override public String shell(String cmd) throws RemoteException {
@@ -99,6 +152,7 @@ public class FiService extends IFiService.Stub {
 
     @Override public void destroy() throws RemoteException {
         stop = true;
+        endSession();
         if (loop != null) loop.interrupt();
         if (pid != 0) fiOff();
         restoreSnapshot();
@@ -107,7 +161,8 @@ public class FiService extends IFiService.Stub {
         System.exit(0);
     }
 
-    @Override public synchronized void reset() throws RemoteException {
+    @Override public void reset() throws RemoteException {
+      synchronized (lock) {
         games = new ArrayList<>();
         manualHz = 0;
         if (pid != 0) fiOff();
@@ -115,6 +170,8 @@ public class FiService extends IFiService.Stub {
         offAll();
         restoreSnapshot();
         Rms.release();
+        conflictCount = 0; skipPid = 0;
+      }
     }
 
     @Override public void setMeasure(boolean on) throws RemoteException {
@@ -139,6 +196,17 @@ public class FiService extends IFiService.Stub {
             o.put("cpuTemp", cpuTemp); o.put("gpuTemp", gpuTemp);
             o.put("fi", get("system", "gamecube_frame_interpolation"));
             o.put("gpu", get("global", "gpu_memc_frame_rate"));
+            o.put("hz", Math.round(Rms.rate()));
+            o.put("configError", configError);
+            o.put("conflictCount", conflictCount);
+            o.put("conflict", conflictCount >= 3);
+            o.put("compatMaybe", compatChecked && (!hasFiKey || !hasRms));
+            o.put("hasFiKey", hasFiKey); o.put("hasRms", hasRms); o.put("brand", brand);
+            o.put("battLevel", battLevel); o.put("charging", charging);
+            o.put("pauseReason", pauseReason);
+            o.put("throttled", throttled);
+            o.put("session", sessionJson());
+            o.put("lastSession", lastSession);
             return o.toString();
         } catch (Exception e) { return "{}"; }
     }
@@ -155,7 +223,21 @@ public class FiService extends IFiService.Stub {
             return sb.toString().trim();
         } catch (Exception e) { return ""; }
     }
-    static String get(String ns, String key) { return exec("settings", "get", ns, key); }
+    String get(String ns, String key) {
+        if (ctx != null) {
+            try {
+                android.database.Cursor c = ctx.getContentResolver().query(
+                    android.net.Uri.parse("content://settings/" + ns), new String[]{"value"},
+                    "name=?", new String[]{key}, null);
+                if (c != null) {
+                    String v = c.moveToFirst() ? c.getString(0) : "null";
+                    c.close();
+                    return v == null ? "null" : v;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return exec("settings", "get", ns, key);
+    }
     // On OriginOS 7 `settings put` silently does nothing; content insert works.
     static void put(String ns, String key, String val) {
         exec("content", "insert", "--uri", "content://settings/" + ns,
@@ -203,7 +285,50 @@ public class FiService extends IFiService.Stub {
     private boolean srFor() { return cur != null && cur.sr >= 0 ? cur.sr == 1 : srOn; }
     private int hotFor() { return cur != null && cur.hot > 0 ? cur.hot : hotLimit; }
 
+    private String sessionJson() {
+        if (sessionStart == 0) return "";
+        try {
+            JSONObject o = new JSONObject();
+            o.put("pkg", pkg);
+            o.put("avgFps", fpsSamples > 0 ? fpsSum / fpsSamples : -1);
+            o.put("maxTemp", maxTemp / 10.0);
+            o.put("hotStops", hotStops);
+            long ms = fiMillis + (fiSince > 0 ? System.currentTimeMillis() - fiSince : 0);
+            o.put("fiSec", ms / 1000);
+            o.put("src", src); o.put("dst", dst);
+            return o.toString();
+        } catch (Exception e) { return ""; }
+    }
+    private void startSession() {
+        if (sessionStart != 0) return;
+        sessionStart = System.currentTimeMillis();
+        fiMillis = 0; fpsSum = 0; fpsSamples = 0; maxTemp = 0; hotStops = 0;
+    }
+    private void endSession() {
+        if (sessionStart == 0) return;
+        if (fiSince > 0) { fiMillis += System.currentTimeMillis() - fiSince; fiSince = 0; }
+        String j = sessionJson();
+        if (!j.isEmpty()) lastSession = j;
+        sessionStart = 0;
+    }
+    private void readBatteryLevel() {
+        try (BufferedReader r = new BufferedReader(new FileReader("/sys/class/power_supply/battery/capacity"))) {
+            battLevel = Integer.parseInt(r.readLine().trim());
+        } catch (Exception e) { battLevel = -1; }
+        try (BufferedReader r = new BufferedReader(new FileReader("/sys/class/power_supply/battery/status"))) {
+            String st = r.readLine().trim();
+            charging = st.equals("Charging") || st.equals("Full");
+        } catch (Exception e) { charging = false; }
+    }
+    private boolean batteryBlocked() {
+        readBatteryLevel();
+        if (chargingOnly && !charging) return true;
+        return battStop > 0 && battLevel >= 0 && battLevel <= battStop && !charging;
+    }
+
     private void fiOn() {
+        startSession();
+        if (fiSince == 0) fiSince = System.currentTimeMillis();
         saveSnapshot();
         if (src > 0) {
             put("system", "gamecube_frame_interpolation", fiValue());
@@ -213,6 +338,7 @@ public class FiService extends IFiService.Stub {
         if (srFor()) { put("system", "vivo_sr_status", "2"); put("global", "vsr_value_from_gamecube", "1"); }
     }
     private void fiOff() {
+        if (fiSince > 0) { fiMillis += System.currentTimeMillis() - fiSince; fiSince = 0; }
         put("system", "gamecube_frame_interpolation", "0:-1:" + pid + ":0:0");
         put("global", "gpu_memc_frame_rate", gpuPkg() + "_0_" + pid + "_0_-1_-1_-1");
         Rms.release();
@@ -340,74 +466,109 @@ public class FiService extends IFiService.Stub {
         return new int[]{60, 120};
     }
 
+    private boolean alive(int p) {
+        if (p == 0) return false;
+        try (BufferedReader r = new BufferedReader(new FileReader("/proc/" + p + "/cmdline"))) {
+            String c = r.readLine();
+            return c != null && c.split("\0")[0].equals(pkg);
+        } catch (Exception e) { return false; }
+    }
+
     private void run() {
         int n = 0;
         while (!stop) {
+            long delay = 500;
             try {
-                if (pid == 0 || !new File("/proc/" + pid).isDirectory()) {
-                    pid = 0; pkg = ""; cur = null; autoSince = 0;
-                    String curGame = get("secure", "current_game_package");
-                    String fg = foregroundPkg();
-                    Game pick = null; int pickPid = 0;
-                    for (Game g : games) {
-                        // Only while actually in the foreground; a backgrounded
-                        // game must not keep the Hz vote.
-                        if (!g.pkg.equals(fg) && !g.pkg.equals(curGame)) continue;
-                        int p = pidof(g.pkg);
-                        if (p == 0) continue;
-                        pick = g; pickPid = p; break;
-                    }
-                    if (pick == null) {
-                        if (manualHz > 0) Rms.vote(manualHz); else Rms.release();
-                        if (!measure) setTimestats(false);
-                        Thread.sleep(fgHint.isEmpty() ? 3000 : 1000);
-                        continue;
-                    }
-                    cur = pick; pkg = pick.pkg; hz = pick.hz; pid = pickPid; n = 0;
-                    if (pick.auto()) {
-                        // Measure the game's own FPS for a few seconds first.
-                        src = 0; dst = 0; autoSince = System.currentTimeMillis(); lastFps = -1;
-                        setTimestats(true); fpsSince = System.nanoTime();
-                    } else {
-                        src = pick.src; dst = pick.dst;
-                        fiOn();
-                    }
-                }
-                if (autoSince != 0) {
-                    readFps();
-                    long waited = System.currentTimeMillis() - autoSince;
-                    if ((waited >= 4000 && lastFps > 0) || waited >= 8000) {
-                        int[] m = autoMode(lastFps);
-                        src = m[0]; dst = m[1]; autoSince = 0;
-                        fiOn();
-                    }
-                    Thread.sleep(1000);
-                    continue;
-                }
-                if (paused) {
-                    int t = readTemp();
-                    if (t > 0 && t <= hotFor() - 30) { paused = false; n = 0; fiOn(); }
-                    else { Thread.sleep(5000); continue; }
-                }
-                n++;
-                if (measure && n % 2 == 0) readFps();
-                if (n % 10 == 1) {
-                    int t = readTemp();
-                    if (measure && hotSource.equals("battery")) readTemps();
-                    if (t >= hotFor()) { paused = true; fiOff(); Thread.sleep(5000); continue; }
-                    if (pidof(pkg) != pid) { fiOff(); pid = 0; continue; }
-                    String fg = foregroundPkg();
-                    String curGame = get("secure", "current_game_package");
-                    if (!pkg.equals(fg) && !pkg.equals(curGame)) { fiOff(); pid = 0; continue; }
-                    if (src > 0 && !gpuValue().equals(get("global", "gpu_memc_frame_rate"))) fiOn();
-                }
-                if (src > 0 && !fiValue().equals(get("system", "gamecube_frame_interpolation"))) fiOn();
-                Thread.sleep(500);
-            } catch (InterruptedException e) {
-                return;
-            } catch (Throwable ignored) {
-                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
-            }
+                synchronized (lock) { delay = step(n); n++; }
+            } catch (Throwable ignored) { delay = 1000; }
+            try { Thread.sleep(delay); } catch (InterruptedException e) { return; }
         }
+    }
+
+    /** One loop iteration; returns sleep ms. Called under lock. */
+    private long step(int n) {
+        if (pid == 0 || !alive(pid)) {
+            if (pid != 0) endSession();
+            pid = 0; pkg = ""; cur = null; autoSince = 0; paused = false; pauseReason = "";
+            if (skipPid != 0 && !new File("/proc/" + skipPid).isDirectory()) skipPid = 0;
+            String curGame = get("secure", "current_game_package");
+            String fg = foregroundPkg();
+            Game pick = null; int pickPid = 0;
+            for (Game g : games) {
+                if (!g.pkg.equals(fg) && !g.pkg.equals(curGame)) continue;
+                int pp = pidof(g.pkg);
+                if (pp == 0 || pp == skipPid) continue;
+                pick = g; pickPid = pp; break;
+            }
+            if (pick == null) {
+                if (manualHz > 0) Rms.vote(manualHz); else Rms.release();
+                if (!measure) setTimestats(false);
+                return fgHint.isEmpty() ? 3000 : 1000;
+            }
+            if (batteryBlocked()) return 5000;
+            cur = pick; pkg = pick.pkg; hz = pick.hz; pid = pickPid;
+            conflictCount = 0; throttled = false;
+            if (pick.auto()) {
+                src = 0; dst = 0; autoSince = System.currentTimeMillis(); lastFps = -1;
+                autoSamples.clear();
+                setTimestats(true); fpsSince = System.nanoTime();
+            } else {
+                src = pick.src; dst = pick.dst;
+                fiOn();
+            }
+            return 500;
+        }
+        if (autoSince != 0) {
+            String fg = foregroundPkg();
+            String curGame = get("secure", "current_game_package");
+            if (!pkg.equals(fg) && !pkg.equals(curGame)) { endSession(); fiOff(); pid = 0; autoSince = 0; return 500; }
+            readFps();
+            long waited = System.currentTimeMillis() - autoSince;
+            if (waited >= 15000 && lastFps > 0) autoSamples.add(lastFps);
+            boolean stable = false;
+            if (autoSamples.size() >= 3) {
+                int a = autoSamples.get(autoSamples.size()-3), b = autoSamples.get(autoSamples.size()-2), c = autoSamples.get(autoSamples.size()-1);
+                stable = Math.max(a, Math.max(b,c)) - Math.min(a, Math.min(b,c)) <= 5;
+            }
+            if (stable || waited >= 30000) {
+                int fps = autoSamples.isEmpty() ? lastFps : autoSamples.get(autoSamples.size()-1);
+                int[] m = autoMode(fps);
+                src = m[0]; dst = m[1]; autoSince = 0;
+                fiOn();
+            }
+            return 1000;
+        }
+        if (paused) {
+            if (pauseReason.equals("battery")) {
+                if (!batteryBlocked()) { paused = false; pauseReason = ""; fiOn(); }
+                return 5000;
+            }
+            int t = readTemp();
+            if (t > 0 && t <= hotFor() - 30) { paused = false; pauseReason = ""; fiOn(); }
+            return 5000;
+        }
+        if (measure && n % 2 == 0) readFps();
+        if (n % 10 == 1) {
+            int t = readTemp();
+            if (t > maxTemp) maxTemp = t;
+            if (measure && hotSource.equals("battery")) readTemps();
+            if (!measure) { readFps(); if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; } }
+            else if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; }
+            if (batteryBlocked()) { paused = true; pauseReason = "battery"; fiOff(); return 5000; }
+            if (t >= hotFor()) { paused = true; pauseReason = "hot"; hotStops++; fiOff(); return 5000; }
+            // thermal throttle: step dst down before full stop
+            if (t >= hotFor() - 20 && dst > 120 && !throttled) { throttled = true; dst = 120; fiOn(); }
+            else if (t <= hotFor() - 40 && throttled && cur != null && cur.dst > 0) { throttled = false; dst = cur.dst == 185 ? 180 : cur.dst; fiOn(); }
+            String fg = foregroundPkg();
+            String curGame = get("secure", "current_game_package");
+            if (!pkg.equals(fg) && !pkg.equals(curGame)) { endSession(); fiOff(); pid = 0; return 500; }
+            if (src > 0 && !gpuValue().equals(get("global", "gpu_memc_frame_rate"))) { conflictCount++; fiOn(); }
+        }
+        // value check once a second (step runs every 500ms)
+        if (src > 0 && n % 2 == 0 && !fiValue().equals(get("system", "gamecube_frame_interpolation"))) {
+            conflictCount++;
+            fiOn();
+        }
+        return 500;
     }
 }

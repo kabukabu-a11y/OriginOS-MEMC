@@ -67,6 +67,7 @@ final class Rms {
     }
 
     static synchronized boolean release() {
+        if (votedFps == 0) return true; // nothing voted: no binder call
         votedFps = 0;
         IBinder b = binder();
         if (b == null) return false;

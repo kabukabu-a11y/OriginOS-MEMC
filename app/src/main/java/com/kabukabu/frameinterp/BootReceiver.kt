@@ -10,7 +10,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         if (!Config.prefs(context).getBoolean("autoStart", false)) return
-        if (!WatchService.send(context, WatchService.ACTION_START)) {
+        if (!WatchService.send(context, WatchService.ACTION_BOOT)) {
             val launch = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try { context.startActivity(launch) } catch (_: Exception) {}
         }
