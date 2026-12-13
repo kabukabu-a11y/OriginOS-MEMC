@@ -175,7 +175,7 @@ class WatchService : Service() {
             }.start()
             message = tr("稼働中", "Running")
             getSystemService(NotificationManager::class.java).cancel(6)
-            updateTile(); FiWidget.refresh(this)
+            updateTile(); FiWidget.refresh(this@WatchService)
         }
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
@@ -196,7 +196,7 @@ class WatchService : Service() {
         service = null; running = false; status = null
         if (Config.prefs(this).getBoolean("desiredRunning", false) &&
             !Config.prefs(this).getBoolean("manualStop", false)) notifyDisconnected()
-        updateTile(); FiWidget.refresh(this)
+        updateTile(); FiWidget.refresh(this@WatchService)
     }
 
     /** Shizuku died (reboot / wireless debugging drop): tell the user and
@@ -334,7 +334,7 @@ class WatchService : Service() {
                 if (!ok) {
                     running = false
                     message = tr("rootが使えない（suが許可されていない）", "Root unavailable (su not granted)")
-                    updateTile(); FiWidget.refresh(this)
+                    updateTile(); FiWidget.refresh(this@WatchService)
                     return@post
                 }
                 try {
@@ -358,7 +358,7 @@ class WatchService : Service() {
         message = tr("停止中", "Stopped")
         overlayAdjust = false
         removeOverlay()
-        updateTile(); FiWidget.refresh(this)
+        updateTile(); FiWidget.refresh(this@WatchService)
         // destroy() must finish (fiOff/restoreSnapshot/forceRelease) before
         // unbindUserService(remove=true) kills the UserService process,
         // otherwise interpolation / Hz lock can be left written on.
@@ -487,7 +487,7 @@ class WatchService : Service() {
         val cfgErr = o.optString("configError")
         if (cfgErr.isNotEmpty()) message = tr("設定エラー: ", "Config error: ") + cfgErr
         updateOverlay(o)
-        updateTile(); FiWidget.refresh(this)
+        updateTile(); FiWidget.refresh(this@WatchService)
         if (p.getBoolean("running", false) != running) p.edit().putBoolean("running", running).apply()
     }
 
