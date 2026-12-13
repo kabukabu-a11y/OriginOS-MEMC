@@ -600,21 +600,18 @@ class MainActivity : Activity() {
     private fun sessionsCsv(): String {
         val sessions = try { org.json.JSONArray(prefs.getString("sessions", "[]")) }
             catch (_: Exception) { org.json.JSONArray() }
-        val sb = StringBuilder("pkg,src,dst,avgFps,maxTemp,fiSec,hotStops,sec,tempC,fps
-")
+        val sb = StringBuilder("pkg,src,dst,avgFps,maxTemp,fiSec,hotStops,sec,tempC,fps\n")
         for (i in 0 until sessions.length()) {
             val x = sessions.getJSONObject(i)
             val base = listOf(x.optString("pkg"), x.optInt("src"), x.optInt("dst"),
                 x.optInt("avgFps"), x.optDouble("maxTemp"), x.optLong("fiSec"), x.optInt("hotStops"))
                 .joinToString(",")
             val ser = x.optJSONArray("series")
-            if (ser == null || ser.length() == 0) sb.append(base).append(",,,
-")
+            if (ser == null || ser.length() == 0) sb.append(base).append(",,,\n")
             else for (j in 0 until ser.length()) {
                 val a = ser.getJSONArray(j)
                 sb.append(base).append(",").append(a.optLong(0)).append(",")
-                    .append(a.optInt(1) / 10.0).append(",").append(a.optInt(2)).append("
-")
+                    .append(a.optInt(1) / 10.0).append(",").append(a.optInt(2)).append("\n")
             }
         }
         return sb.toString()
