@@ -362,8 +362,8 @@ class WatchService : Service() {
                     else -> false
                 }
             }
-            it.text = text
-            try { wm.addView(it, lp); overlayView = it } catch (_: Exception) { return }
+            view.text = text
+            try { wm.addView(view, lp); overlayView = view } catch (_: Exception) { return }
         }
         tv.textSize = p.getInt("overlaySize", 13).toFloat()
         val alpha = p.getInt("overlayAlpha", 40)
