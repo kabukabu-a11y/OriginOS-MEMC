@@ -48,7 +48,7 @@ class MainActivity : Activity() {
         }
         root.addView(TextView(this).apply { text = "OriginOS-MEMC"; textSize = 26f })
         statusView = TextView(this).apply {
-            text = tr("停止中（Shizuku必須）", "Stopped (Shizuku required)"); setPadding(0, 16, 0, 16)
+            text = tr("停止中", "Stopped"); setPadding(0, 16, 0, 16)
         }
         root.addView(statusView)
         toggleBtn = Button(this).apply {
@@ -98,10 +98,10 @@ class MainActivity : Activity() {
             progress = prefs.getInt("hot", 450) / 10 - 40
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
-                    prefs.edit().putInt("hot", (40 + pr) * 10).apply(); hotText(); WatchService.push(this@MainActivity)
+                    prefs.edit().putInt("hot", (40 + pr) * 10).apply(); hotText()
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { WatchService.push(this@MainActivity) }
             })
         })
         root.addView(Button(this).apply {
@@ -172,10 +172,10 @@ class MainActivity : Activity() {
             max = 10; progress = prefs.getInt("battStop", 0) / 5
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
-                    prefs.edit().putInt("battStop", pr * 5).apply(); battText(); WatchService.push(this@MainActivity)
+                    prefs.edit().putInt("battStop", pr * 5).apply(); battText()
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { WatchService.push(this@MainActivity) }
             })
         })
         root.addView(check("sessionFps", false,
@@ -183,6 +183,82 @@ class MainActivity : Activity() {
         root.addView(check("gradualThrottle", false,
             tr("高温時は段階的にモードを下げる（60→120→45→90→30→60）",
                 "Lower the mode step by step when hot (60→120→45→90→30→60)")))
+        root.addView(check("rootMode", false,
+            tr("rootモード（Shizukuなしでsuで動かす）", "Root mode (run via su, no Shizuku)"), push = false))
+        // Usage profiles
+        val profLabel = TextView(this).apply { setPadding(0, 16, 0, 0) }
+        fun profText() {
+            profLabel.text = tr("プロファイル: ", "Profile: ") + when (Config.profile(this)) {
+                1 -> tr("自宅（高画質・上限120fps）", "Home (quality, cap 120fps)")
+                2 -> tr("外出（省電力・上限90fps）", "Out (power saving, cap 90fps)")
+                else -> tr("通常", "Normal")
+            }
+        }
+        profText(); root.addView(profLabel)
+        val profRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val profW = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        for ((idx, label) in listOf(0 to tr("通常", "Normal"), 1 to tr("自宅", "Home"), 2 to tr("外出", "Out"))) {
+            profRow.addView(Button(this).apply {
+                text = label
+                setOnClickListener {
+                    Config.switchProfile(this@MainActivity, idx); profText()
+                    WatchService.push(this@MainActivity); recreate()
+                }
+            }, profW)
+        }
+        root.addView(profRow)
+        root.addView(Button(this).apply {
+            text = tr("前面アプリを一時的にテスト適用（60→120）", "Test-apply to foreground app (60→120)")
+            setOnClickListener {
+                WatchService.testForeground(this@MainActivity)
+                statusView.text = WatchService.message
+            }
+        })
+        root.addView(Button(this).apply {
+            fun label() {
+                text = tr("通知の3つ目のボタン: ", "3rd notification button: ") +
+                    if (prefs.getString("notifThird", "sr") == "hz")
+                        tr("今回だけHz固定切替", "Toggle Hz lock once")
+                    else tr("今回だけSR切替", "Toggle SR once")
+            }
+            label()
+            setOnClickListener {
+                val next = if (prefs.getString("notifThird", "sr") == "hz") "sr" else "hz"
+                prefs.edit().putString("notifThird", next).apply(); label()
+            }
+        })
+        root.addView(Button(this).apply {
+            fun label() {
+                val v = prefs.getInt("hotGuard", 0)
+                text = tr("高温停止ガード: ", "Hot-stop guard: ") +
+                    if (v == 0) tr("なし", "off") else tr("${v}回で再開しない", "stop resuming after $v")
+            }
+            label()
+            setOnClickListener {
+                choose(listOf(0, 2, 3, 5),
+                    { if (it == 0) tr("なし", "off") else tr("${it}回で再開しない", "stop resuming after $it") }) {
+                    prefs.edit().putInt("hotGuard", it).apply(); label(); WatchService.push(this@MainActivity)
+                }
+            }
+        })
+        // Intent API token
+        if ((prefs.getString("apiToken", "") ?: "").isEmpty())
+            prefs.edit().putString("apiToken", newToken()).apply()
+        val tokenLabel = TextView(this).apply { setPadding(0, 16, 0, 0) }
+        fun tokenText() {
+            tokenLabel.text = tr("Intent APIトークン: ", "Intent API token: ") + prefs.getString("apiToken", "")
+        }
+        tokenText(); root.addView(tokenLabel)
+        val tokenRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tokenRow.addView(Button(this).apply {
+            text = tr("トークンをコピー", "Copy token")
+            setOnClickListener { copy(prefs.getString("apiToken", "") ?: ""); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
+        }, profW)
+        tokenRow.addView(Button(this).apply {
+            text = tr("トークンを再生成", "Regenerate token")
+            setOnClickListener { prefs.edit().putString("apiToken", newToken()).apply(); tokenText() }
+        }, profW)
+        root.addView(tokenRow)
         // One-session controls, same as the notification actions.
         val onceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val onceW = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -203,6 +279,16 @@ class MainActivity : Activity() {
             text = tr("プレイ記録をモード別に比較", "Compare play sessions by mode")
             setOnClickListener { sessionCompareDialog() }
         })
+        val graphRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        graphRow.addView(Button(this).apply {
+            text = tr("温度/FPS推移グラフ", "Temp/FPS graph")
+            setOnClickListener { sessionGraphDialog() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        graphRow.addView(Button(this).apply {
+            text = tr("プレイ記録CSVをコピー", "Copy sessions CSV")
+            setOnClickListener { copy(sessionsCsv()); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(graphRow)
         // Overlay adjust: touches pass through to the game except while
         // position-adjust mode is on.
         root.addView(Button(this).apply {
@@ -292,7 +378,7 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
-        if (prefs.getBoolean("autoStart", false) && !WatchService.running) startService()
+        if (prefs.getBoolean("autoStart", false) && !prefs.getBoolean("manualStop", false) && !WatchService.running) startService()
     }
 
     override fun onResume() {
@@ -366,6 +452,7 @@ class MainActivity : Activity() {
         if (pr.isNotEmpty()) sb.append("\n").append(when (pr) {
             "battery" -> tr("電池条件で停止中", "Paused (battery condition)")
             "hot" -> tr("高温停止中", "Paused (hot)")
+            "hotGuard" -> tr("高温停止（再開しない）", "Hot stop (no resume)")
             else -> pr
         })
         if (o.optBoolean("compatMaybe")) sb.append("\n").append(tr("非対応端末の可能性（rmsが見つからない）", "Possibly unsupported device (no rms found)"))
@@ -441,10 +528,107 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun newToken(): String {
+        val bytes = ByteArray(12)
+        java.security.SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    /** Temperature/FPS series of the newest session that has one. */
+    private fun sessionGraphDialog() {
+        val sessions = try { org.json.JSONArray(prefs.getString("sessions", "[]")) }
+            catch (_: Exception) { org.json.JSONArray() }
+        var series: org.json.JSONArray? = null
+        var title = ""
+        for (i in sessions.length() - 1 downTo 0) {
+            val x = sessions.getJSONObject(i)
+            val ser = x.optJSONArray("series")
+            if (ser != null && ser.length() >= 2) {
+                series = ser
+                title = (entries.firstOrNull { it.pkg == x.optString("pkg") }?.label
+                    ?: x.optString("pkg")) + " " + x.optInt("src") + "→" + x.optInt("dst")
+                break
+            }
+        }
+        val ser = series
+        if (ser == null) { toast(tr("推移データがまだない（30秒ごとに記録）", "No series data yet (recorded every 30s)")); return }
+        val pts = (0 until ser.length()).map {
+            val a = ser.getJSONArray(it)
+            Triple(a.optLong(0), a.optInt(1) / 10f, a.optInt(2))
+        }
+        val view = object : android.view.View(this) {
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val w = width.toFloat(); val h = height.toFloat()
+                val pad = 48f
+                val maxSec = maxOf(pts.last().first, 1L).toFloat()
+                val maxTemp = maxOf(pts.maxOf { it.second }, 50f)
+                val maxFps = maxOf(pts.maxOf { it.third }, 60).toFloat()
+                fun x(sec: Long) = pad + (w - pad * 2) * sec / maxSec
+                val axis = android.graphics.Paint().apply { color = Color.GRAY; strokeWidth = 2f }
+                canvas.drawLine(pad, h - pad, w - pad, h - pad, axis)
+                canvas.drawLine(pad, pad, pad, h - pad, axis)
+                val textPaint = android.graphics.Paint().apply { color = Color.GRAY; textSize = 30f }
+                canvas.drawText(tr("温度(赤) / FPS(青)", "Temp (red) / FPS (blue)"), pad, 36f, textPaint)
+                canvas.drawText("${pts.last().first}s", w - pad - 80f, h - 12f, textPaint)
+                val tempPaint = android.graphics.Paint().apply {
+                    color = Color.RED; strokeWidth = 4f; style = android.graphics.Paint.Style.STROKE }
+                val fpsPaint = android.graphics.Paint().apply {
+                    color = Color.BLUE; strokeWidth = 4f; style = android.graphics.Paint.Style.STROKE }
+                val tempPath = android.graphics.Path(); val fpsPath = android.graphics.Path()
+                pts.forEachIndexed { i, pt ->
+                    val tx = x(pt.first)
+                    val ty = h - pad - (h - pad * 2) * pt.second / maxTemp
+                    if (i == 0) tempPath.moveTo(tx, ty) else tempPath.lineTo(tx, ty)
+                    if (pt.third >= 0) {
+                        val fy = h - pad - (h - pad * 2) * pt.third / maxFps
+                        if (fpsPath.isEmpty) fpsPath.moveTo(tx, fy) else fpsPath.lineTo(tx, fy)
+                    }
+                }
+                canvas.drawPath(tempPath, tempPaint)
+                canvas.drawPath(fpsPath, fpsPaint)
+            }
+        }
+        view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 700)
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(view)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun sessionsCsv(): String {
+        val sessions = try { org.json.JSONArray(prefs.getString("sessions", "[]")) }
+            catch (_: Exception) { org.json.JSONArray() }
+        val sb = StringBuilder("pkg,src,dst,avgFps,maxTemp,fiSec,hotStops,sec,tempC,fps
+")
+        for (i in 0 until sessions.length()) {
+            val x = sessions.getJSONObject(i)
+            val base = listOf(x.optString("pkg"), x.optInt("src"), x.optInt("dst"),
+                x.optInt("avgFps"), x.optDouble("maxTemp"), x.optLong("fiSec"), x.optInt("hotStops"))
+                .joinToString(",")
+            val ser = x.optJSONArray("series")
+            if (ser == null || ser.length() == 0) sb.append(base).append(",,,
+")
+            else for (j in 0 until ser.length()) {
+                val a = ser.getJSONArray(j)
+                sb.append(base).append(",").append(a.optLong(0)).append(",")
+                    .append(a.optInt(1) / 10.0).append(",").append(a.optInt(2)).append("
+")
+            }
+        }
+        return sb.toString()
+    }
+
     private fun copyDiagnostics() {
         val s = WatchService.service
         Thread {
             val os = try { s?.shell("getprop ro.vivo.os.build.display.id; getprop ro.vivo.product.version") } catch (_: Exception) { null }
+            // HAL temperature lines help identify device-specific mType
+            // numbers when CPU/GPU temps come back as -1 in issue reports.
+            val hal = try {
+                s?.shell("dumpsys thermalservice | grep -E 'Temperature\\{mValue' | head -12")
+            } catch (_: Exception) { null }
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
             val text = buildString {
                 append("OriginOS-MEMC ").append(ver).append("\n")
@@ -457,6 +641,7 @@ class MainActivity : Activity() {
                 append(" hot=").append(prefs.getInt("hot", 450)).append("/").append(prefs.getString("hotSource", "battery")).append("\n")
                 append("Apps: ").append(entries.joinToString { "${it.pkg} ${Config.modeLabel(it.src, it.dst)}" + if (it.hz > 0) " ${it.hz}Hz" else "" }).append("\n")
                 append(diagText())
+                if (!hal.isNullOrBlank()) append("\nThermal HAL:\n").append(hal)
             }
             handler.post { copy(text); toast(tr("診断情報をコピーした", "Diagnostics copied")) }
         }.start()
@@ -473,8 +658,9 @@ class MainActivity : Activity() {
             .setView(input)
             .setPositiveButton("OK") { _, _ ->
                 if (Config.import(this, input.text.toString())) {
-                    entries = Config.load(this); render(); WatchService.push(this)
-                    toast(tr("読み込んだ。チェック項目は画面を開き直すと反映", "Imported. Reopen the screen to see checkboxes"))
+                    WatchService.push(this)
+                    toast(tr("読み込んだ", "Imported"))
+                    recreate() // reflect checkboxes immediately
                 } else toast(tr("読み込めなかった", "Could not import"))
             }
             .setNegativeButton(tr("キャンセル", "Cancel"), null)
@@ -561,6 +747,9 @@ class MainActivity : Activity() {
                 if (e.sr == 1) add(tr("超解像ON", "SR on")) else if (e.sr == 0) add(tr("超解像OFF", "SR off"))
                 if (e.hot > 0) add(tr("${e.hot / 10}℃で停止", "stop at ${e.hot / 10}℃"))
                 if (e.autoDelay > 0) add(tr("自動計測まで${e.autoDelay}秒待ち", "auto measure after ${e.autoDelay}s"))
+                if (e.delay > 0) add(tr("起動後${e.delay}秒待ち", "start after ${e.delay}s"))
+                if (e.battDst > 0) add(tr("電池少: ${e.battSrc}→${e.battDst}", "low battery: ${e.battSrc}→${e.battDst}"))
+                if (e.chargeDst > 0) add(tr("充電中: ${e.chargeSrc}→${e.chargeDst}", "charging: ${e.chargeSrc}→${e.chargeDst}"))
             }
             texts.addView(TextView(this).apply {
                 text = Config.modeLabel(e.src, e.dst) + extra.joinToString("") { " / $it" }
@@ -595,7 +784,13 @@ class MainActivity : Activity() {
             tr("超解像: ", "Super resolution: ") + when (e.sr) { 1 -> "ON"; 0 -> "OFF"; else -> tr("全体設定に従う", "follow global") },
             tr("高温停止: ", "Thermal stop: ") + (if (e.hot > 0) "${e.hot / 10}℃" else tr("全体設定に従う", "follow global")),
             tr("自動モード計測開始まで: ", "Auto measure delay: ") +
-                (if (e.autoDelay > 0) tr("${e.autoDelay}秒", "${e.autoDelay}s") else tr("なし", "none"))
+                (if (e.autoDelay > 0) tr("${e.autoDelay}秒", "${e.autoDelay}s") else tr("なし", "none")),
+            tr("起動後ディレイ（固定モード）: ", "Start delay (fixed mode): ") +
+                (if (e.delay > 0) tr("${e.delay}秒", "${e.delay}s") else tr("なし", "none")),
+            tr("電池残量少のとき: ", "On low battery: ") +
+                (if (e.battDst > 0) "${e.battSrc}→${e.battDst}" else tr("停止（全体設定）", "stop (global)")),
+            tr("充電中のモード: ", "Mode while charging: ") +
+                (if (e.chargeDst > 0) "${e.chargeSrc}→${e.chargeDst}" else tr("通常モード", "normal mode"))
         )
         AlertDialog.Builder(this).setTitle(e.label).setItems(items) { _, i ->
             when (i) {
@@ -604,6 +799,14 @@ class MainActivity : Activity() {
                 2 -> choose(listOf(0) + (40..50).map { it * 10 }, { if (it == 0) tr("全体設定に従う", "follow global") else "${it / 10}℃" }) { e.hot = it; changed() }
                 3 -> choose(listOf(0, 5, 10, 15, 20, 30, 45, 60),
                     { if (it == 0) tr("なし", "none") else tr("${it}秒", "${it}s") }) { e.autoDelay = it; changed() }
+                4 -> choose(listOf(0, 3, 5, 10, 15, 20, 30),
+                    { if (it == 0) tr("なし", "none") else tr("${it}秒", "${it}s") }) { e.delay = it; changed() }
+                5 -> choose(listOf(0 to 0, 45 to 90, 30 to 60),
+                    { if (it.second == 0) tr("停止（全体設定）", "stop (global)") else "${it.first}→${it.second}" }) {
+                    e.battSrc = it.first; e.battDst = it.second; changed() }
+                6 -> choose(listOf(0 to 0, 60 to 120, 45 to 90, 30 to 60),
+                    { if (it.second == 0) tr("通常モード", "normal mode") else "${it.first}→${it.second}" }) {
+                    e.chargeSrc = it.first; e.chargeDst = it.second; changed() }
             }
         }.show()
     }
@@ -676,6 +879,11 @@ class MainActivity : Activity() {
     }
 
     private fun startService() {
+        if (WatchService.rootMode(this)) {
+            WatchService.send(this, WatchService.ACTION_START)
+            statusView.text = tr("接続中…", "Connecting…")
+            return
+        }
         if (!Shizuku.pingBinder()) {
             statusView.text = tr("Shizukuが起動してない。先にShizukuを起動してね", "Shizuku is not running. Start Shizuku first")
             return

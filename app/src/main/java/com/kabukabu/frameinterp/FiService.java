@@ -17,11 +17,18 @@ public class FiService extends IFiService.Stub {
 
     static final class Game {
         final String pkg; final int src, dst, hz, sr, hot, autoDelay;
-        Game(String p, int s, int d, int h, int sr, int hot, int autoDelay) {
+        final int delay, battSrc, battDst, chargeSrc, chargeDst, autoSrc, autoDst;
+        Game(String p, int s, int d, int h, int sr, int hot, int autoDelay,
+             int delay, int battSrc, int battDst, int chargeSrc, int chargeDst,
+             int autoSrc, int autoDst) {
             pkg = p; src = s; dst = d; hz = h; this.sr = sr; this.hot = hot;
-            this.autoDelay = autoDelay;
+            this.autoDelay = autoDelay; this.delay = delay;
+            this.battSrc = battSrc; this.battDst = battDst;
+            this.chargeSrc = chargeSrc; this.chargeDst = chargeDst;
+            this.autoSrc = autoSrc; this.autoDst = autoDst;
         }
-        String key() { return pkg + "|" + src + "|" + dst + "|" + hz + "|" + sr + "|" + hot + "|" + autoDelay; }
+        String key() { return pkg + "|" + src + "|" + dst + "|" + hz + "|" + sr + "|" + hot + "|" + autoDelay
+                + "|" + delay + "|" + battSrc + "|" + battDst + "|" + chargeSrc + "|" + chargeDst; }
         boolean auto() { return src < 0; }
     }
 
@@ -84,6 +91,16 @@ public class FiService extends IFiService.Stub {
     private volatile long lastThrottleAt = 0;
     private volatile boolean sessionFps = false;
     private volatile long battDumpAt = 0;
+    private volatile int dstCap = 0;
+    private volatile int hotGuard = 0;
+    private volatile boolean autoBackground = false;
+    private volatile String autoMemResult = "";
+    private volatile long pendingUntil = 0;
+    private volatile boolean battLowered = false, chargeModeOn = false;
+    private volatile int baseSrc = 0, baseDst = 0;
+    // temperature/FPS series for the play record, one point per 30s
+    private final java.util.List<long[]> series = new ArrayList<>();
+    private volatile long lastSeriesAt = 0;
     private final java.util.List<Integer> autoSamples = new ArrayList<>();
 
     public FiService() {}
@@ -104,7 +121,10 @@ public class FiService extends IFiService.Stub {
                 int hzv = e.optInt("hz", 0);
                 if (hzv == 185) hzv = 180;
                 g.add(new Game(e.getString("pkg"), e.getInt("src"), dst, hzv,
-                        e.optInt("sr", -1), e.optInt("hot", 0), e.optInt("autoDelay", 0)));
+                        e.optInt("sr", -1), e.optInt("hot", 0), e.optInt("autoDelay", 0),
+                        e.optInt("delay", 0), e.optInt("battSrc", 0), e.optInt("battDst", 0),
+                        e.optInt("chargeSrc", 0), e.optInt("chargeDst", 0),
+                        e.optInt("autoSrc", 0), e.optInt("autoDst", 0)));
             }
             boolean newHzLock = o.optBoolean("hzLock", false);
             boolean newSr = o.optBoolean("sr", false);
@@ -120,6 +140,8 @@ public class FiService extends IFiService.Stub {
             chargingOnly = o.optBoolean("chargingOnly", false);
             sessionFps = o.optBoolean("sessionFps", false);
             gradualThrottle = o.optBoolean("gradualThrottle", false);
+            dstCap = o.optInt("dstCap", 0);
+            hotGuard = o.optInt("hotGuard", 0);
             // Turn off what is running when its entry was removed or changed;
             // otherwise the old values would stay written.
             if (pid != 0) {
@@ -145,7 +167,9 @@ public class FiService extends IFiService.Stub {
 
     @Override public void pauseOnce() throws RemoteException {
         synchronized (lock) {
-            if (pid != 0) { skipPid = pid; endSession(); fiOff(); pid = 0; cur = null; pkg = ""; paused = false; srOnce = -1; hzOnce = -1; }
+            if (pid != 0) { skipPid = pid; endSession(); fiOff(); pid = 0; cur = null; pkg = ""; paused = false; pauseReason = "";
+                autoSince = 0; autoBackground = false; pendingUntil = 0;
+                battLowered = false; chargeModeOn = false; srOnce = -1; hzOnce = -1; }
         }
     }
 
@@ -168,7 +192,8 @@ public class FiService extends IFiService.Stub {
                 for (int[] c : CYCLE_MODES) if (c[0] == src) { m = c; break; }
             }
             throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
-            src = m[0]; dst = m[1];
+            battLowered = false; chargeModeOn = false;
+            src = m[0]; dst = m[1]; baseSrc = src; baseDst = dst;
             fiOn();
         }
     }
@@ -177,9 +202,14 @@ public class FiService extends IFiService.Stub {
     @Override public void toggleSrOnce() throws RemoteException {
         synchronized (lock) {
             srOnce = srFor() ? 0 : 1;
-            if (pid != 0 && src > 0 && !paused && !screenOff) {
+            if (pid != 0 && !paused && !screenOff) {
                 if (srOnce == 1) fiOn();
-                else { put("system", "vivo_sr_status", "0"); put("global", "vsr_value_from_gamecube", "0"); }
+                else {
+                    // Restore the snapshot values, not a fixed 0, so this
+                    // matches what fiOff() would put back.
+                    put("system", "vivo_sr_status", snapshotValue("system/vivo_sr_status"));
+                    put("global", "vsr_value_from_gamecube", snapshotValue("global/vsr_value_from_gamecube"));
+                }
             }
         }
     }
@@ -189,8 +219,8 @@ public class FiService extends IFiService.Stub {
         synchronized (lock) {
             boolean locked = hzOnce >= 0 ? hzOnce == 1 : (hzLock || hz > 0);
             hzOnce = locked ? 0 : 1;
-            if (pid != 0 && src > 0 && !paused && !screenOff) {
-                if (hzOnce == 1) Rms.vote(hz > 0 ? hz : dst); else Rms.release();
+            if (pid != 0 && !paused && !screenOff) {
+                if (hzOnce == 1) Rms.vote(hz > 0 ? hz : (dst > 0 ? dst : 120)); else Rms.release();
             }
         }
     }
@@ -201,6 +231,7 @@ public class FiService extends IFiService.Stub {
             if (pid == 0 || cur == null || screenOff) return;
             if (!paused && src > 0) fiOff();
             paused = false; pauseReason = "";
+            autoBackground = false; pendingUntil = 0;
             src = 0; dst = 0;
             autoSince = System.currentTimeMillis();
             autoDelayUntil = 0;
@@ -254,12 +285,17 @@ public class FiService extends IFiService.Stub {
       synchronized (lock) {
         games = new ArrayList<>();
         manualHz = 0;
-        if (pid != 0) fiOff();
-        pid = 0; cur = null; pkg = ""; paused = false;
+        // Skip the game that is in front right now: the app resends the
+        // list 1.5s after a reset, and without this interpolation would
+        // restart on the same game immediately.
+        if (pid != 0) { skipPid = pid; fiOff(); }
+        pid = 0; cur = null; pkg = ""; paused = false; pauseReason = "";
+        autoSince = 0; pendingUntil = 0; autoBackground = false;
+        battLowered = false; chargeModeOn = false;
         offAll();
         restoreSnapshot();
         Rms.forceRelease();
-        conflictCount = 0; skipPid = 0;
+        conflictCount = 0;
       }
     }
 
@@ -297,6 +333,8 @@ public class FiService extends IFiService.Stub {
             o.put("throttled", throttled);
             o.put("screenOff", screenOff);
             o.put("srOnce", srOnce); o.put("hzOnce", hzOnce);
+            o.put("autoMem", autoMemResult);
+            o.put("pending", pendingUntil > System.currentTimeMillis());
             o.put("session", sessionJson());
             o.put("lastSession", lastSession);
             return o.toString();
@@ -374,6 +412,17 @@ public class FiService extends IFiService.Stub {
         f.delete();
     }
 
+    private String snapshotValue(String key) {
+        File f = new File(SNAPSHOT);
+        if (f.exists()) {
+            try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+                String v = new JSONObject(r.readLine()).optString(key, "null");
+                if (!v.isEmpty() && !v.equals("null")) return v;
+            } catch (Exception ignored) {}
+        }
+        return "0";
+    }
+
     private String fiValue() { return "1:3:" + pid + ":" + src + ":" + dst; }
     // GameCube appears to key on package name; global ZZZ (com.HoYoverse.Nap)
     // is written as the CN name (com.miHoYo.Nap). Values match SolCube's.
@@ -398,6 +447,11 @@ public class FiService extends IFiService.Stub {
             long ms = fiMillis + (fiSince > 0 ? System.currentTimeMillis() - fiSince : 0);
             o.put("fiSec", ms / 1000);
             o.put("src", src); o.put("dst", dst);
+            JSONArray ser = new JSONArray();
+            synchronized (series) {
+                for (long[] pt : series) ser.put(new JSONArray().put(pt[0]).put(pt[1]).put(pt[2]));
+            }
+            o.put("series", ser);
             return o.toString();
         } catch (Exception e) { return ""; }
     }
@@ -405,6 +459,8 @@ public class FiService extends IFiService.Stub {
         if (sessionStart != 0) return;
         sessionStart = System.currentTimeMillis();
         fiMillis = 0; fpsSum = 0; fpsSamples = 0; maxTemp = 0; hotStops = 0;
+        synchronized (series) { series.clear(); }
+        lastSeriesAt = 0;
     }
     private void endSession() {
         if (sessionStart == 0) return;
@@ -441,10 +497,16 @@ public class FiService extends IFiService.Stub {
             } catch (Exception ignored) {}
         }
     }
+    private boolean batteryLow() {
+        return battStop > 0 && battLevel >= 0 && battLevel <= battStop && !charging;
+    }
     private boolean batteryBlocked() {
         readBatteryLevel();
         if (chargingOnly && !charging) return true;
-        return battStop > 0 && battLevel >= 0 && battLevel <= battStop && !charging;
+        // With a per-app downgrade mode, low battery lowers the mode
+        // instead of stopping interpolation.
+        if (cur != null && cur.battDst > 0) return false;
+        return batteryLow();
     }
 
     private void fiOn() {
@@ -632,7 +694,8 @@ public class FiService extends IFiService.Stub {
         endSession();
         if (!paused && src > 0 && !screenOff) fiOff();
         else if (!screenOff) { Rms.release(); restoreSnapshot(); }
-        pid = 0; pkg = ""; cur = null; autoSince = 0;
+        pid = 0; pkg = ""; cur = null; autoSince = 0; autoBackground = false;
+        pendingUntil = 0; battLowered = false; chargeModeOn = false;
         paused = false; pauseReason = "";
         throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
         srOnce = -1; hzOnce = -1;
@@ -651,7 +714,9 @@ public class FiService extends IFiService.Stub {
     private long step(int n) {
         if (pid == 0 || !alive(pid)) {
             if (pid != 0) endSession();
-            pid = 0; pkg = ""; cur = null; autoSince = 0; paused = false; pauseReason = ""; throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
+            pid = 0; pkg = ""; cur = null; autoSince = 0; autoBackground = false;
+            pendingUntil = 0; battLowered = false; chargeModeOn = false;
+            paused = false; pauseReason = ""; throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
             srOnce = -1; hzOnce = -1;
             if (skipPid != 0 && !new File("/proc/" + skipPid).isDirectory()) skipPid = 0;
             if (screenOff) return 3000;
@@ -669,17 +734,48 @@ public class FiService extends IFiService.Stub {
                 if (!measure) setTimestats(false);
                 return fgHint.isEmpty() ? 3000 : 1000;
             }
-            if (batteryBlocked()) { pauseReason = "battery"; return 5000; }
             cur = pick; pkg = pick.pkg; hz = pick.hz; pid = pickPid;
+            if (batteryBlocked()) {
+                // Keep the slot so the pause shows and leaving is detected,
+                // instead of re-picking every few seconds.
+                src = pick.auto() ? 0 : pick.src; dst = pick.auto() ? 0 : pick.dst;
+                baseSrc = src; baseDst = dst;
+                paused = true; pauseReason = "battery";
+                return 3000;
+            }
             conflictCount = 0; throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
-            if (pick.auto()) {
-                src = 0; dst = 0; autoSince = System.currentTimeMillis(); lastFps = -1;
+            battLowered = false; chargeModeOn = false;
+            if (pick.auto() && pick.autoDst > 0) {
+                // Remembered auto result: start right away with last time's
+                // mode and re-measure in the background; only switch if the
+                // new measurement is clearly different.
+                src = pick.autoSrc; dst = pick.autoDst;
+                baseSrc = src; baseDst = dst;
+                autoSince = System.currentTimeMillis(); lastFps = -1;
                 autoDelayUntil = autoSince + pick.autoDelay * 1000L;
                 autoSamples.clear();
+                autoBackground = true;
+                setTimestats(true); fpsSince = System.nanoTime();
+                applyPowerMode();
+                fiOn();
+            } else if (pick.auto()) {
+                src = 0; dst = 0; baseSrc = 0; baseDst = 0;
+                autoSince = System.currentTimeMillis(); lastFps = -1;
+                autoDelayUntil = autoSince + pick.autoDelay * 1000L;
+                autoSamples.clear();
+                autoBackground = false;
                 setTimestats(true); fpsSince = System.nanoTime();
             } else {
                 src = pick.src; dst = pick.dst;
-                fiOn();
+                baseSrc = src; baseDst = dst;
+                if (pick.delay > 0) {
+                    // Fixed mode with a start delay: let the game finish
+                    // its splash/logo before voting Hz / writing FI.
+                    pendingUntil = System.currentTimeMillis() + pick.delay * 1000L;
+                } else {
+                    applyPowerMode();
+                    fiOn();
+                }
             }
             return 500;
         }
@@ -697,13 +793,32 @@ public class FiService extends IFiService.Stub {
             lastFgCheckAt = fgNow;
             if (!foregroundMatches()) return leaveGame();
         }
+        if (pendingUntil > 0) {
+            if (batteryBlocked()) { paused = true; pauseReason = "battery"; pendingUntil = 0; return 3000; }
+            if (System.currentTimeMillis() < pendingUntil) return 500;
+            pendingUntil = 0;
+            applyPowerMode();
+            fiOn();
+            return 500;
+        }
         if (autoSince != 0) {
             // Thermal/battery protection also runs while measuring; it used
             // to be skipped for up to 30s.
-            if (batteryBlocked()) { paused = true; pauseReason = "battery"; autoSince = 0; return 1000; }
+            if (batteryBlocked()) {
+                paused = true; pauseReason = "battery"; autoSince = 0; autoBackground = false;
+                if (!measure) setTimestats(false);
+                if (src > 0) fiOff();
+                return 3000;
+            }
             int t = readTemp();
             if (t > maxTemp) maxTemp = t;
-            if (t >= hotFor()) { paused = true; pauseReason = "hot"; hotStops++; autoSince = 0; return 1000; }
+            if (t >= hotFor()) {
+                paused = true; hotStops++; autoSince = 0; autoBackground = false;
+                pauseReason = hotGuard > 0 && hotStops >= hotGuard ? "hotGuard" : "hot";
+                if (!measure) setTimestats(false);
+                if (src > 0) fiOff();
+                return 3000;
+            }
             readFps();
             long now = System.currentTimeMillis();
             long waited = now - autoSince;
@@ -722,28 +837,47 @@ public class FiService extends IFiService.Stub {
                 if (!foregroundMatches()) return leaveGame();
                 int fps = autoSamples.isEmpty() ? lastFps : autoSamples.get(autoSamples.size()-1);
                 int[] m = autoMode(fps);
-                src = m[0]; dst = m[1]; autoSince = 0;
-                fiOn();
+                if (dstCap > 0 && m[1] > dstCap) m = throttleMode(m[0]);
+                autoSince = 0;
+                if (!measure && !sessionFps) setTimestats(false);
+                autoMemResult = pkg + "|" + m[0] + "|" + m[1];
+                if (autoBackground) {
+                    autoBackground = false;
+                    // Already running on the remembered mode: only switch
+                    // when the new result is clearly different.
+                    if (Math.abs(m[1] - dst) >= 30) {
+                        src = m[0]; dst = m[1]; baseSrc = src; baseDst = dst;
+                        battLowered = false; chargeModeOn = false;
+                        applyPowerMode();
+                        fiOn();
+                    }
+                } else {
+                    src = m[0]; dst = m[1]; baseSrc = src; baseDst = dst;
+                    applyPowerMode();
+                    fiOn();
+                }
             }
             return 1000;
         }
         if (paused) {
             // Foreground was already checked above, so resuming here never
             // turns interpolation on over another app, and leaving while
-            // paused frees the slot for the next game.
+            // paused frees the slot for the next game. Poll slowly: every
+            // readTemp() can exec dumpsys thermalservice.
+            if (pauseReason.equals("hotGuard")) return 5000; // no auto-resume
             if (pauseReason.equals("battery")) {
                 if (!batteryBlocked()) {
                     if (!foregroundMatches()) return leaveGame();
                     paused = false; pauseReason = ""; resumeAfterPause();
                 }
-                return 1000;
+                return 3000;
             }
             int t = readTemp();
             if (t > 0 && t <= hotFor() - 30) {
                 if (!foregroundMatches()) return leaveGame();
                 paused = false; pauseReason = ""; resumeAfterPause();
             }
-            return 1000;
+            return 3000;
         }
         if (measure && n % 2 == 0) readFps();
         if (n % 10 == 1) {
@@ -755,7 +889,17 @@ public class FiService extends IFiService.Stub {
             if (measure) { if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; } }
             else if (sessionFps) { readFps(); if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; } }
             else if (autoSince == 0) setTimestats(false);
-            if (batteryBlocked()) { paused = true; pauseReason = "battery"; fiOff(); return 1000; }
+            // 30s temperature/FPS series for the play record.
+            long nowMs = System.currentTimeMillis();
+            if (sessionStart > 0 && nowMs - lastSeriesAt >= 30000) {
+                lastSeriesAt = nowMs;
+                synchronized (series) {
+                    series.add(new long[]{(nowMs - sessionStart) / 1000, t, lastFps});
+                    while (series.size() > 720) series.remove(0);
+                }
+            }
+            if (batteryBlocked()) { paused = true; pauseReason = "battery"; fiOff(); return 3000; }
+            applyPowerMode();
             // Thermal handling. With gradual throttling, step the mode down
             // (60->120 -> 45->90 -> 30->60) instead of stopping outright;
             // the full stop only happens at the lowest mode.
@@ -770,7 +914,9 @@ public class FiService extends IFiService.Stub {
                     // Over the limit during the 30s step-down cooldown (or at
                     // the lowest mode): stop now instead of running hot
                     // until the next step is allowed.
-                    paused = true; pauseReason = "hot"; hotStops++; fiOff(); return 1000;
+                    paused = true; hotStops++;
+                    pauseReason = hotGuard > 0 && hotStops >= hotGuard ? "hotGuard" : "hot";
+                    fiOff(); return 3000;
                 }
             } else if (t >= hotFor() - 20 && dst > 120 && !throttled) {
                 preThrottleSrc = src; preThrottleDst = dst;
@@ -794,9 +940,40 @@ public class FiService extends IFiService.Stub {
         return 500;
     }
 
+    /** Per-app power modes: while charging use the charging mode, on low
+     *  battery drop to the battery mode instead of stopping. Restores the
+     *  base mode when the condition clears. Called under lock; writes FI
+     *  itself when it changes the mode. */
+    private void applyPowerMode() {
+        if (cur == null || src <= 0 || paused || screenOff) return;
+        readBatteryLevel();
+        boolean wantBatt = batteryLow() && cur.battDst > 0;
+        boolean wantCharge = charging && cur.chargeDst > 0 && !wantBatt;
+        if (wantBatt && !battLowered) {
+            battLowered = true; chargeModeOn = false;
+            src = cur.battSrc; dst = cur.battDst; fiOn();
+        } else if (!wantBatt && battLowered) {
+            battLowered = false;
+            src = baseSrc; dst = baseDst;
+            if (wantCharge) { chargeModeOn = true; src = cur.chargeSrc; dst = cur.chargeDst; }
+            fiOn();
+        } else if (wantCharge && !chargeModeOn) {
+            chargeModeOn = true;
+            src = cur.chargeSrc; dst = cur.chargeDst; fiOn();
+        } else if (!wantCharge && chargeModeOn) {
+            chargeModeOn = false;
+            src = baseSrc; dst = baseDst; fiOn();
+        }
+    }
+
     /** Resume after a hot/battery pause; auto games re-measure if needed. */
     private void resumeAfterPause() {
-        if (cur != null && src == 0 && cur.src != 0) {
+        if (cur != null && cur.auto() && src == 0 && cur.autoDst > 0) {
+            src = cur.autoSrc; dst = cur.autoDst; baseSrc = src; baseDst = dst;
+            battLowered = false; chargeModeOn = false;
+            applyPowerMode();
+            fiOn();
+        } else if (cur != null && src == 0 && cur.src != 0) {
             autoSince = System.currentTimeMillis();
             autoDelayUntil = 0;
             autoSamples.clear();

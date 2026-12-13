@@ -17,6 +17,7 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 - Export / import settings as JSON, and copy diagnostics for bug reports
 - UI in Japanese, English, Simplified Chinese, Indonesian, Hindi, Portuguese, Spanish and Russian
 - Screen-off release, optional step-by-step thermal throttling (60→120 → 45→90 → 30→60), per-app auto-measure delay and re-measure, per-session SR / Hz-lock toggles from the notification, and a play-session comparison view grouped by mode
+- Root mode (via su, no Shizuku restart after reboot), Shizuku disconnect notification with a button to reopen it, remembered auto-mode results for instant start, per-app charging / low-battery modes, home-screen widget, temperature/FPS series graph and CSV export, usage profiles (normal / home / out), test-apply to the foreground app, fixed-mode start delay, and a repeated hot-stop guard
 
 ## Intent API (Tasker / MacroDroid)
 
@@ -30,16 +31,18 @@ Send a broadcast with one of these actions to control the app:
 - `com.kabukabu.frameinterp.action.TOGGLE_SR` (this session only)
 - `com.kabukabu.frameinterp.action.TOGGLE_HZ` (this session only)
 - `com.kabukabu.frameinterp.action.RESET`
+- `com.kabukabu.frameinterp.action.SWITCH_PROFILE` (extra `profile`: 0/1/2, -1 = cycle)
+- `com.kabukabu.frameinterp.action.TEST_FOREGROUND` (test-apply to the foreground app)
 
-Example: `adb shell am broadcast -a com.kabukabu.frameinterp.action.START`
+Every broadcast must carry the token shown in the app as a string extra named `token`. Example: `adb shell am broadcast -a com.kabukabu.frameinterp.action.START --es token YOUR_TOKEN`
 
-The sending app must hold the permission `com.kabukabu.frameinterp.permission.CONTROL` (normal protection level; declare it with `<uses-permission>` in the sending app's manifest), so random apps cannot stop or reset interpolation. They only start/stop interpolation with the settings already configured in the app; settings cannot be changed through this API. Actions sent while already running are delivered to the live service. Starting from the background may still be blocked by Android 12+/vivo background limits — if START is refused, a notification says so; allowing auto-start for OriginOS-MEMC helps.
+Token authentication is used instead of a permission because Tasker/MacroDroid cannot declare a custom `<uses-permission>`. Broadcasts without the matching token are ignored, so random apps cannot stop or reset interpolation. They only start/stop interpolation with the settings already configured in the app; settings cannot be changed through this API. Actions sent while already running are delivered to the live service. Starting from the background may still be blocked by Android 12+/vivo background limits — if START is refused, a notification says so; allowing auto-start for OriginOS-MEMC helps.
 
 ## Requirements
 
 - vivo / iQOO device running OriginOS with MEMC support
 - Tested on iQOO Pad Ultra and iQOO 15 Ultra
-- [Shizuku](https://shizuku.rikka.app/) running
+- [Shizuku](https://shizuku.rikka.app/) running, or root (root mode in the app settings)
 
 ## Notes
 
@@ -74,6 +77,7 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 - 設定のJSON書き出し・読み込み、Issue用の診断情報コピー
 - 日本語・英語・簡体字中国語・インドネシア語・ヒンディー語・ポルトガル語・スペイン語・ロシア語UI
 - 画面消灯時の即時解放、高温時の段階的モード降格（60→120→45→90→30→60、任意）、アプリごとの自動計測開始ディレイと再計測、通知からの今回だけSR／Hz固定トグル、モード別プレイ記録比較
+- rootモード（su経由、再起動後のShizuku起動不要）、Shizuku切断通知（開くボタン付き）、自動モード結果の記憶による即開始、アプリごとの充電中／電池残量少モード、ホーム画面ウィジェット、温度/FPS推移グラフとCSV書き出し、用途別プロファイル（通常／自宅／外出）、前面アプリへのテスト適用、固定モードの起動後ディレイ、高温停止の連続発生ガード
 
 ## Intent API（Tasker / MacroDroid）
 
@@ -87,16 +91,18 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 - `com.kabukabu.frameinterp.action.TOGGLE_SR`（今回だけSR切替）
 - `com.kabukabu.frameinterp.action.TOGGLE_HZ`（今回だけHz固定切替）
 - `com.kabukabu.frameinterp.action.RESET`（全部解除）
+- `com.kabukabu.frameinterp.action.SWITCH_PROFILE`（extra `profile`: 0/1/2、-1で順送り）
+- `com.kabukabu.frameinterp.action.TEST_FOREGROUND`（前面アプリへテスト適用）
 
-例：`adb shell am broadcast -a com.kabukabu.frameinterp.action.START`
+全てのブロードキャストに、アプリ内に表示されるトークンを文字列extra `token` で付けてください。例：`adb shell am broadcast -a com.kabukabu.frameinterp.action.START --es token YOUR_TOKEN`
 
-送信するアプリは権限 `com.kabukabu.frameinterp.permission.CONTROL`（normal。送信側アプリのマニフェストに `<uses-permission>` で宣言）を持っている必要があります。関係ないアプリから勝手に停止・解除されないためです。アプリ内で設定済みの内容で開始・停止するだけで、設定変更はできません。稼働中に送った操作は動いているサービスに渡ります。バックグラウンドからの開始はAndroid 12以降／vivoの制限で止められることがあり、STARTが拒否されたら通知で知らせます。OriginOS-MEMCの自動起動を許可しておくと通りやすくなります。
+Tasker/MacroDroidはカスタム権限を宣言できないため、権限ではなくトークン認証を使います。トークンが一致しないブロードキャストは無視されるので、関係ないアプリから勝手に停止・解除されません。アプリ内で設定済みの内容で開始・停止するだけで、設定変更はできません。稼働中に送った操作は動いているサービスに渡ります。バックグラウンドからの開始はAndroid 12以降／vivoの制限で止められることがあり、STARTが拒否されたら通知で知らせます。OriginOS-MEMCの自動起動を許可しておくと通りやすくなります。
 
 ## 必要なもの
 
 - vivo / iQOO 端末（OriginOS、フレーム補間対応機種）
 - iQOO Pad Ultra と iQOO 15 Ultra で動作確認済み
-- [Shizuku](https://shizuku.rikka.app/) が起動していること
+- [Shizuku](https://shizuku.rikka.app/) が起動していること（またはroot。アプリ設定のrootモード）
 
 ## 注意
 

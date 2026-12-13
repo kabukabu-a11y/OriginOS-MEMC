@@ -29,7 +29,7 @@ class FiTileService : TileService() {
                 @Suppress("DEPRECATION") startActivityAndCollapse(i)
             }
         }
-        if (!WatchService.shizukuReady()) { openApp(); return }
+        if (!WatchService.rootMode(this) && !WatchService.shizukuReady()) { openApp(); return }
         if (!WatchService.running) {
             if (!WatchService.send(this, WatchService.ACTION_START)) { openApp(); return }
             WatchService.running = true; refresh(); return

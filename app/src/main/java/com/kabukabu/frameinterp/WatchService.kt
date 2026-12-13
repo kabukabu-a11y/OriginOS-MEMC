@@ -25,6 +25,8 @@ import android.view.WindowManager
 import android.widget.TextView
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
+import com.topjohnwu.superuser.Shell
+import com.topjohnwu.superuser.ipc.RootService
 
 /**
  * Owns the Shizuku connection and everything that must keep working after the
@@ -44,6 +46,8 @@ class WatchService : Service() {
         const val ACTION_TOGGLE_SR = "toggle_sr_once"
         const val ACTION_TOGGLE_HZ = "toggle_hz_once"
         const val ACTION_REMEASURE = "remeasure_auto"
+        const val ACTION_PROFILE = "switch_profile"
+        const val ACTION_TEST_FG = "test_foreground"
         @Volatile var overlayAdjust = false
 
         @Volatile var service: IFiService? = null
@@ -54,7 +58,29 @@ class WatchService : Service() {
 
         fun args(pkg: String): Shizuku.UserServiceArgs =
             Shizuku.UserServiceArgs(ComponentName(pkg, FiService::class.java.name))
-                .daemon(false).processNameSuffix("fi").debuggable(false).version(5)
+                .daemon(false).processNameSuffix("fi").debuggable(false).version(6)
+
+        fun rootMode(c: Context): Boolean = Config.prefs(c).getBoolean("rootMode", false)
+
+        /** Test-apply interpolation to the app currently in front, even if
+         *  it is not in the list. Toggles off when already testing it. */
+        fun testForeground(c: Context) {
+            val fg = AppSwitchService.foreground
+            val p = Config.prefs(c)
+            if (fg.isEmpty() || fg == c.packageName) {
+                message = tr("前面アプリが分からない（ユーザー補助をオンにして）",
+                    "Foreground app unknown (turn on accessibility)")
+                return
+            }
+            if (p.getString("tempPkg", "") == fg) {
+                p.edit().remove("tempPkg").apply()
+                message = tr("テスト適用を解除した", "Test apply removed")
+            } else {
+                p.edit().putString("tempPkg", fg).apply()
+                message = tr("テスト適用: ", "Test apply: ") + fg
+            }
+            push(c)
+        }
 
         fun shizukuReady(): Boolean = try {
             Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -131,6 +157,9 @@ class WatchService : Service() {
     private var pillView: TextView? = null
     private var lastTile = ""
     private var lastConflictPid = 0
+    private var lastNotifiedMode = ""
+    private var lastHotGuardPid = 0
+    private var lastOverlayLand: Boolean? = null
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -145,14 +174,16 @@ class WatchService : Service() {
                 if (lockedOrOff) try { s.setScreenOff(true) } catch (_: Exception) {}
             }.start()
             message = tr("稼働中", "Running")
-            updateTile()
+            getSystemService(NotificationManager::class.java).cancel(6)
+            updateTile(); FiWidget.refresh(this)
         }
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
             running = false
             status = null
             message = tr("Shizuku切断。再接続待ち", "Shizuku disconnected. Waiting to reconnect")
-            updateTile()
+            notifyDisconnected()
+            updateTile(); FiWidget.refresh(this@WatchService)
         }
     }
 
@@ -162,7 +193,33 @@ class WatchService : Service() {
         if (Config.prefs(this).getBoolean("desiredRunning", false) && service == null) start()
     }
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        service = null; running = false; status = null; updateTile()
+        service = null; running = false; status = null
+        if (Config.prefs(this).getBoolean("desiredRunning", false) &&
+            !Config.prefs(this).getBoolean("manualStop", false)) notifyDisconnected()
+        updateTile(); FiWidget.refresh(this)
+    }
+
+    /** Shizuku died (reboot / wireless debugging drop): tell the user and
+     *  offer a button that opens Shizuku. Reconnect is automatic once the
+     *  binder comes back (binderListener / tick). */
+    private fun notifyDisconnected() {
+        if (rootMode(this)) return
+        try {
+            val launch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+            val n = Notification.Builder(this, "fi").also { channel() }
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(tr("Shizukuが切断された", "Shizuku disconnected"))
+                .setContentText(tr("Shizukuを起動し直すと自動で再開する",
+                    "Restart Shizuku and it resumes automatically"))
+                .apply {
+                    if (launch != null) addAction(Notification.Action.Builder(null,
+                        tr("Shizukuを開く", "Open Shizuku"),
+                        PendingIntent.getActivity(this@WatchService, 32, launch,
+                            PendingIntent.FLAG_IMMUTABLE)).build())
+                }
+                .setAutoCancel(true).build()
+            getSystemService(NotificationManager::class.java).notify(6, n)
+        } catch (_: Exception) {}
     }
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -217,6 +274,11 @@ class WatchService : Service() {
                 }.start()
             }
             ACTION_OVERLAY_ADJUST -> { applyOverlayFlags(); updateOverlay(status) }
+            ACTION_PROFILE -> {
+                Config.switchProfile(this, i.getIntExtra("profile", -1)); push(this)
+                if (!running) stopIdle()
+            }
+            ACTION_TEST_FG -> { testForeground(this); if (!running) stopIdle() }
             // Sticky restart with no action: only stay if we were meant to run.
             else -> if (!running && !(p.getBoolean("desiredRunning", false) &&
                     !p.getBoolean("manualStop", false))) stopIdle()
@@ -243,6 +305,7 @@ class WatchService : Service() {
     }
 
     private fun start() {
+        if (rootMode(this)) { startRoot(); return }
         if (!Shizuku.pingBinder()) { message = tr("Shizukuが起動していない", "Shizuku is not running"); return }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
             message = tr("Shizukuの許可が必要", "Shizuku permission needed"); return
@@ -257,6 +320,34 @@ class WatchService : Service() {
         updateTile()
     }
 
+    /** Root mode: FiService in a root process via libsu RootService.
+     *  No Shizuku needed, so it comes back after a reboot on its own. */
+    private fun startRoot() {
+        if (running && service != null) return
+        running = true
+        Config.prefs(this).edit().putBoolean("running", true).putBoolean("desiredRunning", true).apply()
+        message = tr("接続中…", "Connecting…")
+        updateTile()
+        Thread {
+            val ok = try { Shell.getShell().isRoot } catch (_: Throwable) { false }
+            handler.post {
+                if (!ok) {
+                    running = false
+                    message = tr("rootが使えない（suが許可されていない）", "Root unavailable (su not granted)")
+                    updateTile(); FiWidget.refresh(this)
+                    return@post
+                }
+                try {
+                    RootService.bind(Intent(this, RootFiService::class.java), conn)
+                } catch (e: Throwable) {
+                    running = false
+                    message = tr("接続に失敗: ", "Connect failed: ") + e.message
+                    updateTile()
+                }
+            }
+        }.start()
+    }
+
     private fun stop() {
         val s = service
         service = null
@@ -267,7 +358,7 @@ class WatchService : Service() {
         message = tr("停止中", "Stopped")
         overlayAdjust = false
         removeOverlay()
-        updateTile()
+        updateTile(); FiWidget.refresh(this)
         // destroy() must finish (fiOff/restoreSnapshot/forceRelease) before
         // unbindUserService(remove=true) kills the UserService process,
         // otherwise interpolation / Hz lock can be left written on.
@@ -278,6 +369,7 @@ class WatchService : Service() {
                 // owns the binding and the foreground notification now.
                 if (running) return@post
                 try { Shizuku.unbindUserService(args(packageName), conn, true) } catch (_: Exception) {}
+                try { RootService.unbind(conn) } catch (_: Exception) {}
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -306,7 +398,7 @@ class WatchService : Service() {
     private fun tick() {
         val p = Config.prefs(this)
         if (service == null && !running && p.getBoolean("desiredRunning", false) &&
-            !p.getBoolean("manualStop", false) && shizukuReady()) start()
+            !p.getBoolean("manualStop", false) && (rootMode(this) || shizukuReady())) start()
         val s = service
         if (s == null) { status = null; updateOverlay(null); updateTile(); return }
 
@@ -334,14 +426,39 @@ class WatchService : Service() {
         val p = Config.prefs(this)
         val pid = o.optInt("pid")
         val src = o.optInt("src"); val dst = o.optInt("dst")
-        if (pid != 0 && src > 0 && pid != lastNotifiedPid) {
+        val modeKey = "$pid|$src|$dst"
+        if (pid != 0 && src > 0 && modeKey != lastNotifiedMode) {
+            val first = pid != lastNotifiedPid
             lastNotifiedPid = pid
+            lastNotifiedMode = modeKey
             val g = o.optString("game")
             val label = Config.load(this).firstOrNull { it.pkg == g }?.label ?: g
             notifyFi(label, src, dst)
-            showPill("$src→$dst", tr("フレーム補間", "Frame interpolation"))
+            if (first) showPill("$src→$dst", tr("フレーム補間", "Frame interpolation"))
         }
-        if (pid == 0) lastNotifiedPid = 0
+        if (pid == 0) { lastNotifiedPid = 0; lastNotifiedMode = "" }
+        // Remember the auto-mode result per game for instant start next time.
+        val mem = o.optString("autoMem")
+        if (mem.isNotEmpty() && mem != p.getString("autoMemSeen", "")) {
+            p.edit().putString("autoMemSeen", mem).apply()
+            val parts = mem.split("|")
+            if (parts.size == 3) {
+                val all = try { JSONObject(p.getString("autoMem", "{}") ?: "{}") }
+                    catch (_: Exception) { JSONObject() }
+                all.put(parts[0], org.json.JSONArray().put(parts[1].toInt()).put(parts[2].toInt()))
+                p.edit().putString("autoMem", all.toString()).apply()
+            }
+        }
+        if (o.optString("pauseReason") == "hotGuard" && pid != 0 && pid != lastHotGuardPid) {
+            lastHotGuardPid = pid
+            val n = Notification.Builder(this, "fi").also { channel() }
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(tr("高温停止を繰り返したため再開しない", "Hot stops repeated; not resuming"))
+                .setContentText(tr("冷えるまで待って、ゲームを開き直して",
+                    "Let it cool down and reopen the game"))
+                .setAutoCancel(true).build()
+            getSystemService(NotificationManager::class.java).notify(7, n)
+        }
         val last = o.optString("lastSession")
         if (last.isNotEmpty() && last != p.getString("lastSessionSeen", "")) {
             p.edit().putString("lastSessionSeen", last).apply()
@@ -364,11 +481,13 @@ class WatchService : Service() {
             "Possibly unsupported device (no rms found)")
         val battMsg = tr("電池条件で停止中", "Paused (battery condition)")
         if (o.optString("pauseReason") == "battery") message = battMsg
+        else if (o.optString("pauseReason") == "hotGuard")
+            message = tr("高温停止（再開しない）", "Hot stop (no resume)")
         else if (message == battMsg) message = tr("稼働中", "Running")
         val cfgErr = o.optString("configError")
         if (cfgErr.isNotEmpty()) message = tr("設定エラー: ", "Config error: ") + cfgErr
         updateOverlay(o)
-        updateTile()
+        updateTile(); FiWidget.refresh(this)
         if (p.getBoolean("running", false) != running) p.edit().putBoolean("running", running).apply()
     }
 
@@ -400,8 +519,11 @@ class WatchService : Service() {
             .setContentText("$label $src→${dst}fps")
             .addAction(Notification.Action.Builder(null, tr("今回だけオフ", "Off this time"), act(ACTION_PAUSE_ONCE, 11)).build())
             .addAction(Notification.Action.Builder(null, tr("モード切替", "Switch mode"), act(ACTION_CYCLE, 12)).build())
-            .addAction(Notification.Action.Builder(null, tr("今回だけSR切替", "Toggle SR once"), act(ACTION_TOGGLE_SR, 13)).build())
-            .addAction(Notification.Action.Builder(null, tr("今回だけHz固定切替", "Toggle Hz lock once"), act(ACTION_TOGGLE_HZ, 14)).build())
+            // Android shows at most 3 actions; the third is configurable.
+            .addAction(if (Config.prefs(this).getString("notifThird", "sr") == "hz")
+                Notification.Action.Builder(null, tr("今回だけHz固定切替", "Toggle Hz lock once"), act(ACTION_TOGGLE_HZ, 14)).build()
+            else
+                Notification.Action.Builder(null, tr("今回だけSR切替", "Toggle SR once"), act(ACTION_TOGGLE_SR, 13)).build())
             .setAutoCancel(true)
             .build()
         getSystemService(NotificationManager::class.java).notify(1, n)
@@ -414,6 +536,7 @@ class WatchService : Service() {
             !running -> ""
             o == null -> tr("接続中", "Connecting")
             o.optString("pauseReason") == "battery" -> tr("電池条件で停止中", "Paused (battery)")
+            o.optString("pauseReason") == "hotGuard" -> tr("高温停止（再開しない）", "Hot stop (no resume)")
             o.optBoolean("paused") -> tr("高温停止中", "Paused (hot)")
             o.optBoolean("autoPending") -> tr("自動: 計測中", "Auto: measuring")
             o.optInt("pid") != 0 && o.optInt("src") > 0 -> "${o.optInt("src")}→${o.optInt("dst")}"
@@ -457,6 +580,11 @@ class WatchService : Service() {
         if (!want) { removeOverlay(); return }
         val wm = getSystemService(WindowManager::class.java)
         val text = overlayText(o!!)
+        // Landscape/portrait keep separate overlay positions.
+        val land = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val xKey = if (land) "overlayXLand" else "overlayX"
+        val yKey = if (land) "overlayYLand" else "overlayY"
         val tv = overlayView ?: TextView(this).apply {
             setTextColor(Color.WHITE)
             setPadding(16, 8, 16, 8)
@@ -469,7 +597,7 @@ class WatchService : Service() {
                     (if (overlayAdjust) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
                 PixelFormat.TRANSLUCENT
             ).apply { gravity = Gravity.TOP or Gravity.START
-                x = p.getInt("overlayX", 24); y = p.getInt("overlayY", 120) }
+                x = p.getInt(xKey, 24); y = p.getInt(yKey, 120) }
             var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
             view.setOnTouchListener { v, ev ->
                 when (ev.action) {
@@ -481,7 +609,11 @@ class WatchService : Service() {
                         true
                     }
                     android.view.MotionEvent.ACTION_UP -> {
-                        Config.prefs(this).edit().putInt("overlayX", lp.x).putInt("overlayY", lp.y).apply(); true
+                        val l = resources.configuration.orientation ==
+                            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                        Config.prefs(this).edit()
+                            .putInt(if (l) "overlayXLand" else "overlayX", lp.x)
+                            .putInt(if (l) "overlayYLand" else "overlayY", lp.y).apply(); true
                     }
                     else -> false
                 }
@@ -489,6 +621,21 @@ class WatchService : Service() {
             view.text = text
             try { wm.addView(view, lp); overlayView = view; overlayLp = lp } catch (_: Exception) { return }
         }
+        if (lastOverlayLand != land) {
+            lastOverlayLand = land
+            overlayLp?.let { lp ->
+                lp.x = p.getInt(xKey, 24); lp.y = p.getInt(yKey, 120)
+                try { wm.updateViewLayout(tv, lp) } catch (_: Exception) {}
+            }
+        }
+        // Temperature color: white, yellow near throttle, red at the limit.
+        val battT = o.optInt("battery")
+        val hot = p.getInt("hot", 450)
+        tv.setTextColor(when {
+            battT >= hot -> Color.RED
+            battT >= hot - 30 -> Color.YELLOW
+            else -> Color.WHITE
+        })
         tv.textSize = p.getInt("overlaySize", 13).toFloat()
         val alpha = p.getInt("overlayAlpha", 40)
         tv.setBackgroundColor(android.graphics.Color.argb(alpha * 255 / 100, 0, 0, 0))

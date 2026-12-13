@@ -32,7 +32,9 @@ object Config {
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("fi", Context.MODE_PRIVATE)
 
     data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int,
-                     var hz: Int = 0, var sr: Int = -1, var hot: Int = 0, var autoDelay: Int = 0)
+                     var hz: Int = 0, var sr: Int = -1, var hot: Int = 0, var autoDelay: Int = 0,
+                     var delay: Int = 0, var battSrc: Int = 0, var battDst: Int = 0,
+                     var chargeSrc: Int = 0, var chargeDst: Int = 0)
 
     fun load(c: Context): MutableList<Entry> {
         val list = mutableListOf<Entry>()
@@ -41,7 +43,8 @@ object Config {
             val o = arr.getJSONObject(i)
             list.add(Entry(o.getString("pkg"), o.optString("label", o.getString("pkg")),
                 o.getInt("src"), o.getInt("dst"), o.optInt("hz", 0), o.optInt("sr", -1), o.optInt("hot", 0),
-                o.optInt("autoDelay", 0)))
+                o.optInt("autoDelay", 0), o.optInt("delay", 0), o.optInt("battSrc", 0), o.optInt("battDst", 0),
+                o.optInt("chargeSrc", 0), o.optInt("chargeDst", 0)))
         }
         return list
     }
@@ -49,15 +52,79 @@ object Config {
     fun save(c: Context, list: List<Entry>) {
         val arr = JSONArray()
         for (e in list) arr.put(JSONObject().put("pkg", e.pkg).put("label", e.label).put("src", e.src)
-            .put("dst", e.dst).put("hz", e.hz).put("sr", e.sr).put("hot", e.hot).put("autoDelay", e.autoDelay))
+            .put("dst", e.dst).put("hz", e.hz).put("sr", e.sr).put("hot", e.hot).put("autoDelay", e.autoDelay)
+            .put("delay", e.delay).put("battSrc", e.battSrc).put("battDst", e.battDst)
+            .put("chargeSrc", e.chargeSrc).put("chargeDst", e.chargeDst))
         prefs(c).edit().putString("entries", arr.toString()).apply()
+    }
+
+    // Usage profiles: 0 = normal, 1 = home/charging, 2 = out/power-saving.
+    // Switching saves the current global settings into the old slot and
+    // loads the target slot (defaults on first use). dstCap caps the
+    // interpolation output while the profile is active.
+    private val profileKeys = listOf("hzLock", "sr", "hot", "battStop", "chargingOnly",
+        "gradualThrottle", "manualHz")
+    fun profile(c: Context): Int = prefs(c).getInt("profile", 0)
+    fun profileCap(c: Context): Int = when (profile(c)) { 1 -> 120; 2 -> 90; else -> 0 }
+    fun switchProfile(c: Context, target: Int) {
+        val p = prefs(c)
+        val cur = profile(c)
+        val t = if (target < 0) (cur + 1) % 3 else target.coerceIn(0, 2)
+        if (t == cur) return
+        val ed = p.edit()
+        // save current globals into the old slot
+        val save = JSONObject()
+        for (k in profileKeys) when (val v = p.all[k]) {
+            is Boolean -> save.put(k, v); is Int -> save.put(k, v)
+        }
+        ed.putString("profileSlot$cur", save.toString())
+        val slot = p.getString("profileSlot$t", null)
+        if (slot != null) {
+            val o = try { JSONObject(slot) } catch (_: Exception) { JSONObject() }
+            for (k in profileKeys) if (o.has(k)) {
+                val v = o.get(k)
+                if (v is Boolean) ed.putBoolean(k, v) else if (v is Int) ed.putInt(k, v)
+            }
+        } else when (t) {
+            1 -> { // home: full quality
+                ed.putBoolean("hzLock", true).putBoolean("sr", true).putInt("hot", 480)
+                    .putInt("battStop", 0).putBoolean("chargingOnly", false)
+            }
+            2 -> { // out: power saving
+                ed.putBoolean("hzLock", false).putBoolean("sr", false).putInt("hot", 420)
+                    .putInt("battStop", 20).putBoolean("chargingOnly", false)
+            }
+        }
+        ed.putInt("profile", t).apply()
     }
 
     fun build(c: Context): String {
         val p = prefs(c)
+        val cap = profileCap(c)
+        val autoMem = try { JSONObject(p.getString("autoMem", "{}") ?: "{}") }
+            catch (_: Exception) { JSONObject() }
         val arr = JSONArray()
-        for (e in load(c)) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst)
-            .put("hz", e.hz).put("sr", e.sr).put("hot", e.hot).put("autoDelay", e.autoDelay))
+        val all = load(c).toMutableList()
+        // Temporary test entry (foreground app added on the fly).
+        val tempPkg = p.getString("tempPkg", "") ?: ""
+        if (tempPkg.isNotEmpty() && all.none { it.pkg == tempPkg })
+            all.add(Entry(tempPkg, tempPkg, 60, 120))
+        for (e in all) {
+            var src = e.src; var dst = e.dst
+            if (cap > 0 && dst > cap) {
+                // Highest real pair within the cap whose input does not rise.
+                val pairs = listOf(30 to 60, 45 to 90, 48 to 144, 55 to 165, 60 to 120)
+                    .filter { it.second <= cap && it.first <= src }
+                val best = pairs.maxByOrNull { it.second }
+                if (best != null) { src = best.first; dst = best.second }
+            }
+            val mem = autoMem.optJSONArray(e.pkg)
+            arr.put(JSONObject().put("pkg", e.pkg).put("src", src).put("dst", dst)
+                .put("hz", e.hz).put("sr", e.sr).put("hot", e.hot).put("autoDelay", e.autoDelay)
+                .put("delay", e.delay).put("battSrc", e.battSrc).put("battDst", e.battDst)
+                .put("chargeSrc", e.chargeSrc).put("chargeDst", e.chargeDst)
+                .put("autoSrc", mem?.optInt(0) ?: 0).put("autoDst", mem?.optInt(1) ?: 0))
+        }
         return JSONObject().put("games", arr)
             .put("hzLock", p.getBoolean("hzLock", false))
             .put("sr", p.getBoolean("sr", false))
@@ -68,6 +135,8 @@ object Config {
             .put("chargingOnly", p.getBoolean("chargingOnly", false))
             .put("sessionFps", p.getBoolean("sessionFps", false))
             .put("gradualThrottle", p.getBoolean("gradualThrottle", false))
+            .put("dstCap", cap)
+            .put("hotGuard", p.getInt("hotGuard", 0))
             .toString()
     }
 
@@ -76,7 +145,7 @@ object Config {
         val o = JSONObject().put("app", "OriginOS-MEMC").put("version", 1)
         val s = JSONObject()
         for ((k, v) in prefs(c).all) {
-            if (k == "running") continue
+            if (k == "running" || k == "apiToken") continue
             when (v) {
                 is Boolean -> s.put(k, JSONObject().put("t", "b").put("v", v))
                 is Int -> s.put(k, JSONObject().put("t", "i").put("v", v))
@@ -95,6 +164,8 @@ object Config {
         val keepDesired = p.getBoolean("desiredRunning", false)
         val keepManualStop = p.getBoolean("manualStop", false)
         // Play history is local data, not a setting: keep it across imports.
+        val keepToken = p.getString("apiToken", null)
+        val keepAutoMem = p.getString("autoMem", null)
         val keepSessions = p.getString("sessions", null)
         val keepSessionSeen = p.getString("lastSessionSeen", null)
         val ed = p.edit().clear()
@@ -109,6 +180,8 @@ object Config {
         ed.putBoolean("running", keepRunning)
             .putBoolean("desiredRunning", keepDesired)
             .putBoolean("manualStop", keepManualStop)
+        if (keepToken != null) ed.putString("apiToken", keepToken)
+        if (keepAutoMem != null) ed.putString("autoMem", keepAutoMem)
         if (keepSessions != null) ed.putString("sessions", keepSessions)
         if (keepSessionSeen != null) ed.putString("lastSessionSeen", keepSessionSeen)
         ed.apply(); true

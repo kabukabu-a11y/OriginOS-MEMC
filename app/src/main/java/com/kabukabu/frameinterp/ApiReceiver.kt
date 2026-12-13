@@ -11,7 +11,8 @@ import android.content.Intent
 /**
  * External Intent API for Tasker / MacroDroid etc.
  *
- * Send a broadcast with one of these actions:
+ * Send a broadcast with one of these actions and the token shown in the
+ * app as a string extra named "token":
  *   com.kabukabu.frameinterp.action.START
  *   com.kabukabu.frameinterp.action.STOP
  *   com.kabukabu.frameinterp.action.PAUSE_ONCE
@@ -20,13 +21,12 @@ import android.content.Intent
  *   com.kabukabu.frameinterp.action.TOGGLE_SR
  *   com.kabukabu.frameinterp.action.TOGGLE_HZ
  *   com.kabukabu.frameinterp.action.RESET
+ *   com.kabukabu.frameinterp.action.SWITCH_PROFILE  (extra "profile": 0/1/2, -1 = cycle)
+ *   com.kabukabu.frameinterp.action.TEST_FOREGROUND (test-apply to the foreground app)
  *
- * The sender must hold the permission
- * com.kabukabu.frameinterp.permission.CONTROL (normal protection level;
- * declare it with <uses-permission> in the sending app), so random apps
- * cannot stop or reset interpolation. They only start/stop interpolation
- * with the settings already configured in the app; no settings can be
- * changed through this API.
+ * Token authentication instead of a permission: Tasker/MacroDroid cannot
+ * declare a custom <uses-permission>, so a permission would lock them
+ * out. Broadcasts without the matching token are ignored.
  *
  * Starting from the background can still be refused by Android 12+; when
  * START fails that way a notification says so instead of failing silently.
@@ -34,6 +34,17 @@ import android.content.Intent
  */
 class ApiReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val saved = Config.prefs(context).getString("apiToken", "") ?: ""
+        if (saved.isEmpty() || intent.getStringExtra("token") != saved) return
+        if (intent.action == "com.kabukabu.frameinterp.action.SWITCH_PROFILE") {
+            Config.switchProfile(context, intent.getIntExtra("profile", -1))
+            WatchService.push(context)
+            return
+        }
+        if (intent.action == "com.kabukabu.frameinterp.action.TEST_FOREGROUND") {
+            WatchService.testForeground(context)
+            return
+        }
         val action = when (intent.action) {
             "com.kabukabu.frameinterp.action.START" -> WatchService.ACTION_START
             "com.kabukabu.frameinterp.action.STOP" -> WatchService.ACTION_STOP
