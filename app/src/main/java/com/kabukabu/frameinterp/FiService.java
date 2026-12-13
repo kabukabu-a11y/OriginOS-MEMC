@@ -80,6 +80,7 @@ public class FiService extends IFiService.Stub {
     private volatile int srOnce = -1, hzOnce = -1;
     private volatile long autoDelayUntil = 0;
     private volatile String lastFgHintSeen = null;
+    private long lastFgCheckAt = 0;
     private volatile long lastThrottleAt = 0;
     private volatile boolean sessionFps = false;
     private volatile long battDumpAt = 0;
@@ -638,10 +639,11 @@ public class FiService extends IFiService.Stub {
         return 500;
     }
 
-    /** Next lower real mode pair, or null at 30->60. */
+    /** Next lower real mode pair, or null at the bottom. The input fps must
+     *  not rise: lowering 48->144 must not land on 60->120. */
     static int[] lowerMode(int src, int dst) {
         int[] best = null;
-        for (int[] m : MODES) if (m[1] < dst && (best == null || m[1] > best[1])) best = m;
+        for (int[] m : MODES) if (m[0] <= src && m[1] < dst && (best == null || m[1] > best[1])) best = m;
         return best;
     }
 
@@ -682,12 +684,17 @@ public class FiService extends IFiService.Stub {
             return 500;
         }
         if (screenOff) return 3000;
-        // Foreground check every second, and immediately when the
-        // accessibility hint changes (it used to run only every 5s, so
-        // interpolation and the Hz lock lingered on the home screen).
-        boolean fgDue = !fgHint.equals(lastFgHintSeen) || n % 2 == 0 || paused || autoSince != 0;
+        // Foreground check: immediately when the accessibility hint changes
+        // and otherwise every second while a hint is available (cheap).
+        // Without the hint each check execs dumpsys + settings get, so fall
+        // back to every 5s instead of paying that every second.
+        boolean hasHint = !fgHint.isEmpty();
+        long fgNow = System.currentTimeMillis();
+        boolean fgDue = (hasHint && !fgHint.equals(lastFgHintSeen))
+                || fgNow - lastFgCheckAt >= (hasHint ? 1000 : 5000);
         if (fgDue) {
             lastFgHintSeen = fgHint;
+            lastFgCheckAt = fgNow;
             if (!foregroundMatches()) return leaveGame();
         }
         if (autoSince != 0) {
@@ -711,6 +718,8 @@ public class FiService extends IFiService.Stub {
             }
             long deadline = Math.max(30000, sampleFrom - autoSince + 15000);
             if (stable || waited >= deadline) {
+                // The 5s no-hint foreground cadence may not have run yet.
+                if (!foregroundMatches()) return leaveGame();
                 int fps = autoSamples.isEmpty() ? lastFps : autoSamples.get(autoSamples.size()-1);
                 int[] m = autoMode(fps);
                 src = m[0]; dst = m[1]; autoSince = 0;
@@ -723,11 +732,17 @@ public class FiService extends IFiService.Stub {
             // turns interpolation on over another app, and leaving while
             // paused frees the slot for the next game.
             if (pauseReason.equals("battery")) {
-                if (!batteryBlocked()) { paused = false; pauseReason = ""; resumeAfterPause(); }
+                if (!batteryBlocked()) {
+                    if (!foregroundMatches()) return leaveGame();
+                    paused = false; pauseReason = ""; resumeAfterPause();
+                }
                 return 1000;
             }
             int t = readTemp();
-            if (t > 0 && t <= hotFor() - 30) { paused = false; pauseReason = ""; resumeAfterPause(); }
+            if (t > 0 && t <= hotFor() - 30) {
+                if (!foregroundMatches()) return leaveGame();
+                paused = false; pauseReason = ""; resumeAfterPause();
+            }
             return 1000;
         }
         if (measure && n % 2 == 0) readFps();
@@ -751,7 +766,10 @@ public class FiService extends IFiService.Stub {
                     if (!throttled) { preThrottleSrc = src; preThrottleDst = dst; throttled = true; }
                     lastThrottleAt = System.currentTimeMillis();
                     src = lower[0]; dst = lower[1]; fiOn();
-                } else if (!(gradualThrottle && lower != null)) {
+                } else {
+                    // Over the limit during the 30s step-down cooldown (or at
+                    // the lowest mode): stop now instead of running hot
+                    // until the next step is allowed.
                     paused = true; pauseReason = "hot"; hotStops++; fiOff(); return 1000;
                 }
             } else if (t >= hotFor() - 20 && dst > 120 && !throttled) {

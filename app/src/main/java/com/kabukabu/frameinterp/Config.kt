@@ -94,6 +94,9 @@ object Config {
         val keepRunning = p.getBoolean("running", false)
         val keepDesired = p.getBoolean("desiredRunning", false)
         val keepManualStop = p.getBoolean("manualStop", false)
+        // Play history is local data, not a setting: keep it across imports.
+        val keepSessions = p.getString("sessions", null)
+        val keepSessionSeen = p.getString("lastSessionSeen", null)
         val ed = p.edit().clear()
         for (k in s.keys()) {
             val o = s.getJSONObject(k)
@@ -106,6 +109,8 @@ object Config {
         ed.putBoolean("running", keepRunning)
             .putBoolean("desiredRunning", keepDesired)
             .putBoolean("manualStop", keepManualStop)
+        if (keepSessions != null) ed.putString("sessions", keepSessions)
+        if (keepSessionSeen != null) ed.putString("lastSessionSeen", keepSessionSeen)
         ed.apply(); true
     } catch (_: Exception) { false }
 

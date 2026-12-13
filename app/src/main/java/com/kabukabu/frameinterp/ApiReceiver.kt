@@ -1,5 +1,9 @@
 package com.kabukabu.frameinterp
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -17,9 +21,16 @@ import android.content.Intent
  *   com.kabukabu.frameinterp.action.TOGGLE_HZ
  *   com.kabukabu.frameinterp.action.RESET
  *
- * Note: any app can send these. They only start/stop interpolation with
- * the settings already configured in the app; no settings can be changed
- * through this API.
+ * The sender must hold the permission
+ * com.kabukabu.frameinterp.permission.CONTROL (normal protection level;
+ * declare it with <uses-permission> in the sending app), so random apps
+ * cannot stop or reset interpolation. They only start/stop interpolation
+ * with the settings already configured in the app; no settings can be
+ * changed through this API.
+ *
+ * Starting from the background can still be refused by Android 12+; when
+ * START fails that way a notification says so instead of failing silently.
+ * Actions sent while already running are delivered to the live service.
  */
 class ApiReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -34,6 +45,26 @@ class ApiReceiver : BroadcastReceiver() {
             "com.kabukabu.frameinterp.action.RESET" -> WatchService.ACTION_RESET
             else -> return
         }
-        WatchService.send(context, action)
+        if (!WatchService.send(context, action) && action == WatchService.ACTION_START) {
+            notifyStartFailed(context)
+        }
+    }
+
+    private fun notifyStartFailed(c: Context) {
+        try {
+            val nm = c.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel("fi", "OriginOS-MEMC", NotificationManager.IMPORTANCE_LOW))
+            val n = Notification.Builder(c, "fi")
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("OriginOS-MEMC")
+                .setContentText(tr("バックグラウンドから開始できなかった。アプリを開いて開始して",
+                    "Could not start from the background. Open the app to start"))
+                .setContentIntent(PendingIntent.getActivity(c, 31,
+                    Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true)
+                .build()
+            nm.notify(5, n)
+        } catch (_: Exception) {}
     }
 }

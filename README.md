@@ -33,7 +33,7 @@ Send a broadcast with one of these actions to control the app:
 
 Example: `adb shell am broadcast -a com.kabukabu.frameinterp.action.START`
 
-Any app can send these broadcasts. They only start/stop interpolation with the settings already configured in the app; settings cannot be changed through this API. Starting from the background may be blocked by Android/vivo background limits — allowing auto-start for OriginOS-MEMC helps.
+The sending app must hold the permission `com.kabukabu.frameinterp.permission.CONTROL` (normal protection level; declare it with `<uses-permission>` in the sending app's manifest), so random apps cannot stop or reset interpolation. They only start/stop interpolation with the settings already configured in the app; settings cannot be changed through this API. Actions sent while already running are delivered to the live service. Starting from the background may still be blocked by Android 12+/vivo background limits — if START is refused, a notification says so; allowing auto-start for OriginOS-MEMC helps.
 
 ## Requirements
 
@@ -90,7 +90,7 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 
 例：`adb shell am broadcast -a com.kabukabu.frameinterp.action.START`
 
-どのアプリからでも送れます。アプリ内で設定済みの内容で開始・停止するだけで、設定変更はできません。バックグラウンドからの開始はAndroid／vivoの制限で止められることがあります。OriginOS-MEMCの自動起動を許可しておくと通りやすくなります。
+送信するアプリは権限 `com.kabukabu.frameinterp.permission.CONTROL`（normal。送信側アプリのマニフェストに `<uses-permission>` で宣言）を持っている必要があります。関係ないアプリから勝手に停止・解除されないためです。アプリ内で設定済みの内容で開始・停止するだけで、設定変更はできません。稼働中に送った操作は動いているサービスに渡ります。バックグラウンドからの開始はAndroid 12以降／vivoの制限で止められることがあり、STARTが拒否されたら通知で知らせます。OriginOS-MEMCの自動起動を許可しておくと通りやすくなります。
 
 ## 必要なもの
 

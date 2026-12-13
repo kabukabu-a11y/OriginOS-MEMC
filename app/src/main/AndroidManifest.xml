@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <permission android:name="com.kabukabu.frameinterp.permission.CONTROL"
+        android:protectionLevel="normal"
+        android:label="OriginOS-MEMC control" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -44,7 +47,8 @@
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
-            <receiver android:name=".ApiReceiver" android:exported="true">
+            <receiver android:name=".ApiReceiver" android:exported="true"
+            android:permission="com.kabukabu.frameinterp.permission.CONTROL">
             <intent-filter>
                 <action android:name="com.kabukabu.frameinterp.action.START" />
                 <action android:name="com.kabukabu.frameinterp.action.STOP" />

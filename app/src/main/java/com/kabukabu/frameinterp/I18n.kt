@@ -134,5 +134,6 @@ object I18n {
         "自動計測まで#秒待ち" to arrayOf("自动测量等待#秒", "ukur otomatis setelah #d", "ऑटो माप #s बाद", "medir auto após #s", "medir auto tras #s", "автоизмерение через #с"),
         "自動モード計測開始まで: " to arrayOf("自动模式测量延迟：", "Jeda ukur mode otomatis: ", "ऑटो मोड माप विलंब: ", "Atraso de medição auto: ", "Retraso de medición auto: ", "Задержка автоизмерения: "),
         "#秒" to arrayOf("#秒", "#d", "#s", "#s", "#s", "#с"),
+        "バックグラウンドから開始できなかった。アプリを開いて開始して" to arrayOf("无法从后台启动。请打开应用启动", "Tidak bisa mulai dari latar. Buka aplikasi untuk memulai", "बैकग्राउंड से शुरू नहीं हो सका। शुरू करने के लिए ऐप खोलें", "Não foi possível iniciar em segundo plano. Abra o app para iniciar", "No se pudo iniciar en segundo plano. Abre la app para iniciar", "Не удалось запустить из фона. Откройте приложение для запуска"),
     )
 }

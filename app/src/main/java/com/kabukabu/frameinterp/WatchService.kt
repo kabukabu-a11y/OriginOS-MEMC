@@ -60,12 +60,18 @@ class WatchService : Service() {
             Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         } catch (_: Throwable) { false }
 
-        /** Returns false when Android refused to start the service from the background. */
-        fun send(c: Context, action: String): Boolean = try {
-            c.startForegroundService(Intent(c, WatchService::class.java).setAction(action)); true
-        } catch (_: Throwable) {
-            try { c.startService(Intent(c, WatchService::class.java).setAction(action)); true }
-            catch (_: Throwable) { false }
+        /** Returns false when Android refused to start the service from the background.
+         *  While already running, plain startService delivers to the live
+         *  foreground service; startForegroundService from a background
+         *  broadcast (Intent API / Tasker) is refused on Android 12+. */
+        fun send(c: Context, action: String): Boolean {
+            val i = Intent(c, WatchService::class.java).setAction(action)
+            if (running) {
+                try { c.startService(i); return true } catch (_: Throwable) {}
+            }
+            return try { c.startForegroundService(i); true } catch (_: Throwable) {
+                try { c.startService(i); true } catch (_: Throwable) { false }
+            }
         }
 
         /** Toggle overlay drag mode. Only while running, so this never
@@ -131,7 +137,13 @@ class WatchService : Service() {
             val s = IFiService.Stub.asInterface(binder)
             service = s
             lastMeasure = null
-            Thread { try { s.configure(Config.build(this@WatchService)) } catch (_: Exception) {} }.start()
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            val km = getSystemService(android.app.KeyguardManager::class.java)
+            val lockedOrOff = pm?.isInteractive != true || km?.isKeyguardLocked == true
+            Thread {
+                try { s.configure(Config.build(this@WatchService)) } catch (_: Exception) {}
+                if (lockedOrOff) try { s.setScreenOff(true) } catch (_: Exception) {}
+            }.start()
             message = tr("稼働中", "Running")
             updateTile()
         }
@@ -155,6 +167,9 @@ class WatchService : Service() {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
+            // Resume on USER_PRESENT, not SCREEN_ON: with SCREEN_ON the game
+            // is still the foreground app behind the lock screen, so
+            // interpolation would restart before unlocking.
             val off = i?.action == Intent.ACTION_SCREEN_OFF
             Thread { try { service?.setScreenOff(off) } catch (_: Exception) {} }.start()
             if (off) { removeOverlay(); pillHide.run() }
@@ -167,7 +182,7 @@ class WatchService : Service() {
         try { Shizuku.addBinderDeadListener(binderDeadListener) } catch (_: Throwable) {}
         try {
             registerReceiver(screenReceiver, android.content.IntentFilter().apply {
-                addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
             })
         } catch (_: Throwable) {}
         handler.post(poll)
@@ -259,6 +274,9 @@ class WatchService : Service() {
         Thread {
             try { s?.destroy() } catch (_: Exception) {}
             handler.post {
+                // Started again while destroy() was finishing: the new run
+                // owns the binding and the foreground notification now.
+                if (running) return@post
                 try { Shizuku.unbindUserService(args(packageName), conn, true) } catch (_: Exception) {}
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
