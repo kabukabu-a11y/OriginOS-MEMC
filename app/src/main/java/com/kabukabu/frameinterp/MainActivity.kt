@@ -180,6 +180,29 @@ class MainActivity : Activity() {
         })
         root.addView(check("sessionFps", false,
             tr("プレイ記録に平均FPSを記録（計測負荷あり）", "Record average FPS in play sessions (adds measurement load)")))
+        root.addView(check("gradualThrottle", false,
+            tr("高温時は段階的にモードを下げる（60→120→45→90→30→60）",
+                "Lower the mode step by step when hot (60→120→45→90→30→60)")))
+        // One-session controls, same as the notification actions.
+        val onceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val onceW = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        onceRow.addView(Button(this).apply {
+            text = tr("自動モード再計測", "Re-measure auto")
+            setOnClickListener { WatchService.send(this@MainActivity, WatchService.ACTION_REMEASURE) }
+        }, onceW)
+        onceRow.addView(Button(this).apply {
+            text = tr("今回だけSR切替", "Toggle SR once")
+            setOnClickListener { WatchService.send(this@MainActivity, WatchService.ACTION_TOGGLE_SR) }
+        }, onceW)
+        onceRow.addView(Button(this).apply {
+            text = tr("今回だけHz固定切替", "Toggle Hz lock once")
+            setOnClickListener { WatchService.send(this@MainActivity, WatchService.ACTION_TOGGLE_HZ) }
+        }, onceW)
+        root.addView(onceRow)
+        root.addView(Button(this).apply {
+            text = tr("プレイ記録をモード別に比較", "Compare play sessions by mode")
+            setOnClickListener { sessionCompareDialog() }
+        })
         // Overlay adjust: touches pass through to the game except while
         // position-adjust mode is on.
         root.addView(Button(this).apply {
@@ -378,6 +401,46 @@ class MainActivity : Activity() {
     }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
+    /** Aggregate saved sessions per game+mode: count, average FPS,
+     *  highest temperature, total interpolation time, hot stops. */
+    private fun sessionCompareDialog() {
+        val sessions = try { org.json.JSONArray(prefs.getString("sessions", "[]")) }
+            catch (_: Exception) { org.json.JSONArray() }
+        if (sessions.length() == 0) {
+            toast(tr("プレイ記録がまだない", "No play sessions yet")); return
+        }
+        data class Agg(var count: Int = 0, var fpsSum: Long = 0, var fpsCount: Int = 0,
+                       var maxTemp: Double = 0.0, var fiSec: Long = 0, var hotStops: Int = 0)
+        val byKey = linkedMapOf<String, Agg>()
+        for (i in 0 until sessions.length()) {
+            val x = sessions.getJSONObject(i)
+            val label = entries.firstOrNull { it.pkg == x.optString("pkg") }?.label ?: x.optString("pkg")
+            val key = label + " " + x.optInt("src") + "→" + x.optInt("dst")
+            val a = byKey.getOrPut(key) { Agg() }
+            a.count++
+            val fps = x.optInt("avgFps", -1)
+            if (fps >= 0) { a.fpsSum += fps; a.fpsCount++ }
+            a.maxTemp = maxOf(a.maxTemp, x.optDouble("maxTemp"))
+            a.fiSec += x.optLong("fiSec")
+            a.hotStops += x.optInt("hotStops")
+        }
+        val text = byKey.entries.joinToString("\n\n") { (key, a) ->
+            key + "\n" +
+                tr("回数: ", "Sessions: ") + a.count +
+                " / " + tr("平均FPS: ", "Avg FPS: ") +
+                (if (a.fpsCount > 0) (a.fpsSum / a.fpsCount).toString() else "-") +
+                "\n" + tr("最高温度: ", "Max temp: ") + a.maxTemp + "℃" +
+                " / " + tr("補間時間: ", "Interpolation time: ") + a.fiSec + "s" +
+                " / " + tr("高温停止", "hot-stops") + " " + a.hotStops
+        }
+        val tv = TextView(this).apply { this.text = text; setPadding(48, 32, 48, 32); textSize = 15f }
+        AlertDialog.Builder(this)
+            .setTitle(tr("プレイ記録をモード別に比較", "Compare play sessions by mode"))
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
     private fun copyDiagnostics() {
         val s = WatchService.service
         Thread {
@@ -497,6 +560,7 @@ class MainActivity : Activity() {
                 if (e.hz > 0) add(tr("${e.hz}Hz固定", "${e.hz}Hz lock"))
                 if (e.sr == 1) add(tr("超解像ON", "SR on")) else if (e.sr == 0) add(tr("超解像OFF", "SR off"))
                 if (e.hot > 0) add(tr("${e.hot / 10}℃で停止", "stop at ${e.hot / 10}℃"))
+                if (e.autoDelay > 0) add(tr("自動計測まで${e.autoDelay}秒待ち", "auto measure after ${e.autoDelay}s"))
             }
             texts.addView(TextView(this).apply {
                 text = Config.modeLabel(e.src, e.dst) + extra.joinToString("") { " / $it" }
@@ -529,13 +593,17 @@ class MainActivity : Activity() {
         val items = arrayOf(
             tr("Hz固定: ", "Hz lock: ") + (if (e.hz > 0) "${e.hz}" else tr("なし", "none")),
             tr("超解像: ", "Super resolution: ") + when (e.sr) { 1 -> "ON"; 0 -> "OFF"; else -> tr("全体設定に従う", "follow global") },
-            tr("高温停止: ", "Thermal stop: ") + (if (e.hot > 0) "${e.hot / 10}℃" else tr("全体設定に従う", "follow global"))
+            tr("高温停止: ", "Thermal stop: ") + (if (e.hot > 0) "${e.hot / 10}℃" else tr("全体設定に従う", "follow global")),
+            tr("自動モード計測開始まで: ", "Auto measure delay: ") +
+                (if (e.autoDelay > 0) tr("${e.autoDelay}秒", "${e.autoDelay}s") else tr("なし", "none"))
         )
         AlertDialog.Builder(this).setTitle(e.label).setItems(items) { _, i ->
             when (i) {
                 0 -> choose(listOf(0, 60, 90, 120, 144, 165, 185), { if (it == 0) tr("なし", "none") else "$it Hz" }) { e.hz = it; changed() }
                 1 -> choose(listOf(-1, 1, 0), { when (it) { 1 -> "ON"; 0 -> "OFF"; else -> tr("全体設定に従う", "follow global") } }) { e.sr = it; changed() }
                 2 -> choose(listOf(0) + (40..50).map { it * 10 }, { if (it == 0) tr("全体設定に従う", "follow global") else "${it / 10}℃" }) { e.hot = it; changed() }
+                3 -> choose(listOf(0, 5, 10, 15, 20, 30, 45, 60),
+                    { if (it == 0) tr("なし", "none") else tr("${it}秒", "${it}s") }) { e.autoDelay = it; changed() }
             }
         }.show()
     }

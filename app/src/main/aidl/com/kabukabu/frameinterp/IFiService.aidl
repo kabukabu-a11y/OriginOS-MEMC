@@ -8,5 +8,9 @@ interface IFiService {
     void setForeground(String pkg) = 6;
     void pauseOnce() = 7;
     void cycleMode() = 8;
+    void toggleSrOnce() = 9;
+    void toggleHzOnce() = 10;
+    void remeasureAuto() = 11;
+    void setScreenOff(boolean off) = 12;
     void destroy() = 16777114;
 }

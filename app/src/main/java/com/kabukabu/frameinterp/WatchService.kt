@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -40,6 +41,9 @@ class WatchService : Service() {
         const val ACTION_CYCLE = "cycle_mode"
         const val ACTION_BOOT = "boot_start"
         const val ACTION_OVERLAY_ADJUST = "overlay_adjust"
+        const val ACTION_TOGGLE_SR = "toggle_sr_once"
+        const val ACTION_TOGGLE_HZ = "toggle_hz_once"
+        const val ACTION_REMEASURE = "remeasure_auto"
         @Volatile var overlayAdjust = false
 
         @Volatile var service: IFiService? = null
@@ -50,7 +54,7 @@ class WatchService : Service() {
 
         fun args(pkg: String): Shizuku.UserServiceArgs =
             Shizuku.UserServiceArgs(ComponentName(pkg, FiService::class.java.name))
-                .daemon(false).processNameSuffix("fi").debuggable(false).version(4)
+                .daemon(false).processNameSuffix("fi").debuggable(false).version(5)
 
         fun shizukuReady(): Boolean = try {
             Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -79,6 +83,37 @@ class WatchService : Service() {
             val cfg = Config.build(c)
             Thread { try { s.configure(cfg) } catch (_: Exception) {} }.start()
         }
+
+    /** Semver-ish compare: 1.11.0-beta1 < 1.11.0 < 1.11.0+... and
+     *  1.12.0-beta1 > 1.11.2. Suffix tokens compare numerically. */
+    fun compareVersion(a: String, b: String): Int {
+        fun core(v: String) = v.substringBefore('-').substringBefore('+')
+            .split(".").map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+        fun suffix(v: String) = v.substringAfter('-', "").substringBefore('+')
+        val ca = core(a); val cb = core(b)
+        for (i in 0 until maxOf(ca.size, cb.size)) {
+            val x = ca.getOrElse(i) { 0 }; val y = cb.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
+        }
+        val sa = suffix(a); val sb = suffix(b)
+        if (sa == sb) return 0
+        if (sa.isEmpty()) return 1 // release beats prerelease
+        if (sb.isEmpty()) return -1
+        fun tokens(v: String) = Regex("[0-9]+|[a-zA-Z]+").findAll(v).map { it.value }.toList()
+        val ta = tokens(sa); val tb = tokens(sb)
+        for (i in 0 until maxOf(ta.size, tb.size)) {
+            val x = ta.getOrElse(i) { "" }; val y = tb.getOrElse(i) { "" }
+            if (x == y) continue
+            val xn = x.toIntOrNull(); val yn = y.toIntOrNull()
+            return when {
+                xn != null && yn != null -> xn.compareTo(yn)
+                xn != null -> -1 // numeric tokens sort before alpha (semver)
+                yn != null -> 1
+                else -> x.compareTo(y)
+            }
+        }
+        return 0
+    }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -118,32 +153,75 @@ class WatchService : Service() {
         service = null; running = false; status = null; updateTile()
     }
 
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            val off = i?.action == Intent.ACTION_SCREEN_OFF
+            Thread { try { service?.setScreenOff(off) } catch (_: Exception) {} }.start()
+            if (off) { removeOverlay(); pillHide.run() }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         try { Shizuku.addBinderReceivedListener(binderListener) } catch (_: Throwable) {}
         try { Shizuku.addBinderDeadListener(binderDeadListener) } catch (_: Throwable) {}
+        try {
+            registerReceiver(screenReceiver, android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
+            })
+        } catch (_: Throwable) {}
         handler.post(poll)
         checkUpdate()
     }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         startForeground(2, buildNotification(tr("OriginOS-MEMC 待機中", "OriginOS-MEMC idle"), null))
+        val p = Config.prefs(this)
         when (i?.action) {
-            ACTION_START -> { Config.prefs(this).edit().putBoolean("manualStop", false).apply(); start() }
-            ACTION_BOOT -> if (Config.prefs(this).getBoolean("autoStart", false) &&
-                !Config.prefs(this).getBoolean("manualStop", false)) start()
+            ACTION_START -> { p.edit().putBoolean("manualStop", false).apply(); start() }
+            ACTION_BOOT -> if (p.getBoolean("autoStart", false) &&
+                !p.getBoolean("manualStop", false)) start() else stopIdle()
             ACTION_STOP -> stop()
             ACTION_PUSH -> push(this)
             ACTION_RESET -> reset()
-            ACTION_PAUSE_ONCE -> Thread { try { service?.pauseOnce() } catch (_: Exception) {} }.start()
-            ACTION_CYCLE -> Thread { try { service?.cycleMode() } catch (_: Exception) {} }.start()
+            // One-session actions only make sense while connected; do not
+            // leave the resident notification behind when they arrive idle
+            // (e.g. from the Intent API).
+            ACTION_PAUSE_ONCE, ACTION_CYCLE, ACTION_TOGGLE_SR, ACTION_TOGGLE_HZ, ACTION_REMEASURE -> {
+                val s = service
+                if (s == null) stopIdle() else Thread {
+                    try {
+                        when (i.action) {
+                            ACTION_PAUSE_ONCE -> s.pauseOnce()
+                            ACTION_CYCLE -> s.cycleMode()
+                            ACTION_TOGGLE_SR -> s.toggleSrOnce()
+                            ACTION_TOGGLE_HZ -> s.toggleHzOnce()
+                            else -> s.remeasureAuto()
+                        }
+                    } catch (_: Exception) {}
+                }.start()
+            }
             ACTION_OVERLAY_ADJUST -> { applyOverlayFlags(); updateOverlay(status) }
+            // Sticky restart with no action: only stay if we were meant to run.
+            else -> if (!running && !(p.getBoolean("desiredRunning", false) &&
+                    !p.getBoolean("manualStop", false))) stopIdle()
         }
         return START_STICKY
     }
 
+    /** Started but not allowed to run (boot without auto-start etc.):
+     *  do not leave the resident notification and polling behind. */
+    private fun stopIdle() {
+        if (running) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        try { Shizuku.removeBinderReceivedListener(binderListener) } catch (_: Throwable) {}
+        try { Shizuku.removeBinderDeadListener(binderDeadListener) } catch (_: Throwable) {}
+        try { unregisterReceiver(screenReceiver) } catch (_: Throwable) {}
         removeOverlay()
         pillHide.run()
         super.onDestroy()
@@ -166,10 +244,6 @@ class WatchService : Service() {
 
     private fun stop() {
         val s = service
-        Thread {
-            try { s?.destroy() } catch (_: Exception) {}
-        }.start()
-        try { Shizuku.unbindUserService(args(packageName), conn, true) } catch (_: Exception) {}
         service = null
         running = false
         status = null
@@ -179,8 +253,17 @@ class WatchService : Service() {
         overlayAdjust = false
         removeOverlay()
         updateTile()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // destroy() must finish (fiOff/restoreSnapshot/forceRelease) before
+        // unbindUserService(remove=true) kills the UserService process,
+        // otherwise interpolation / Hz lock can be left written on.
+        Thread {
+            try { s?.destroy() } catch (_: Exception) {}
+            handler.post {
+                try { Shizuku.unbindUserService(args(packageName), conn, true) } catch (_: Exception) {}
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }.start()
     }
 
     private fun reset() {
@@ -299,6 +382,8 @@ class WatchService : Service() {
             .setContentText("$label $src→${dst}fps")
             .addAction(Notification.Action.Builder(null, tr("今回だけオフ", "Off this time"), act(ACTION_PAUSE_ONCE, 11)).build())
             .addAction(Notification.Action.Builder(null, tr("モード切替", "Switch mode"), act(ACTION_CYCLE, 12)).build())
+            .addAction(Notification.Action.Builder(null, tr("今回だけSR切替", "Toggle SR once"), act(ACTION_TOGGLE_SR, 13)).build())
+            .addAction(Notification.Action.Builder(null, tr("今回だけHz固定切替", "Toggle Hz lock once"), act(ACTION_TOGGLE_HZ, 14)).build())
             .setAutoCancel(true)
             .build()
         getSystemService(NotificationManager::class.java).notify(1, n)
@@ -426,13 +511,7 @@ class WatchService : Service() {
                 val url = rel.optString("html_url",
                     "https://github.com/kabukabu-a11y/OriginOS-MEMC/releases")
                 val cur = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
-                fun parts(v: String) = v.split(".").map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
-                val a = parts(tag); val b = parts(cur)
-                var newer = false
-                for (i in 0 until maxOf(a.size, b.size)) {
-                    val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
-                    if (x != y) { newer = x > y; break }
-                }
+                val newer = compareVersion(tag, cur) > 0
                 if (newer && tag.isNotEmpty()) {
                     Config.prefs(this).edit().putString("updateAvailable", tag)
                         .putString("updateUrl", url).apply()

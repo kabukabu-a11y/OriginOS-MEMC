@@ -32,7 +32,7 @@ object Config {
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("fi", Context.MODE_PRIVATE)
 
     data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int,
-                     var hz: Int = 0, var sr: Int = -1, var hot: Int = 0)
+                     var hz: Int = 0, var sr: Int = -1, var hot: Int = 0, var autoDelay: Int = 0)
 
     fun load(c: Context): MutableList<Entry> {
         val list = mutableListOf<Entry>()
@@ -40,7 +40,8 @@ object Config {
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             list.add(Entry(o.getString("pkg"), o.optString("label", o.getString("pkg")),
-                o.getInt("src"), o.getInt("dst"), o.optInt("hz", 0), o.optInt("sr", -1), o.optInt("hot", 0)))
+                o.getInt("src"), o.getInt("dst"), o.optInt("hz", 0), o.optInt("sr", -1), o.optInt("hot", 0),
+                o.optInt("autoDelay", 0)))
         }
         return list
     }
@@ -48,7 +49,7 @@ object Config {
     fun save(c: Context, list: List<Entry>) {
         val arr = JSONArray()
         for (e in list) arr.put(JSONObject().put("pkg", e.pkg).put("label", e.label).put("src", e.src)
-            .put("dst", e.dst).put("hz", e.hz).put("sr", e.sr).put("hot", e.hot))
+            .put("dst", e.dst).put("hz", e.hz).put("sr", e.sr).put("hot", e.hot).put("autoDelay", e.autoDelay))
         prefs(c).edit().putString("entries", arr.toString()).apply()
     }
 
@@ -56,7 +57,7 @@ object Config {
         val p = prefs(c)
         val arr = JSONArray()
         for (e in load(c)) arr.put(JSONObject().put("pkg", e.pkg).put("src", e.src).put("dst", e.dst)
-            .put("hz", e.hz).put("sr", e.sr).put("hot", e.hot))
+            .put("hz", e.hz).put("sr", e.sr).put("hot", e.hot).put("autoDelay", e.autoDelay))
         return JSONObject().put("games", arr)
             .put("hzLock", p.getBoolean("hzLock", false))
             .put("sr", p.getBoolean("sr", false))
@@ -66,6 +67,7 @@ object Config {
             .put("battStop", p.getInt("battStop", 0))
             .put("chargingOnly", p.getBoolean("chargingOnly", false))
             .put("sessionFps", p.getBoolean("sessionFps", false))
+            .put("gradualThrottle", p.getBoolean("gradualThrottle", false))
             .toString()
     }
 
@@ -86,7 +88,13 @@ object Config {
 
     fun import(c: Context, text: String): Boolean = try {
         val s = JSONObject(text).getJSONObject("settings")
-        val ed = prefs(c).edit()
+        val p = prefs(c)
+        // Clear first so keys from before the import do not linger, but keep
+        // the live run state: an old export must not resurrect the service.
+        val keepRunning = p.getBoolean("running", false)
+        val keepDesired = p.getBoolean("desiredRunning", false)
+        val keepManualStop = p.getBoolean("manualStop", false)
+        val ed = p.edit().clear()
         for (k in s.keys()) {
             val o = s.getJSONObject(k)
             when (o.getString("t")) {
@@ -95,6 +103,9 @@ object Config {
                 "s" -> ed.putString(k, o.getString("v"))
             }
         }
+        ed.putBoolean("running", keepRunning)
+            .putBoolean("desiredRunning", keepDesired)
+            .putBoolean("manualStop", keepManualStop)
         ed.apply(); true
     } catch (_: Exception) { false }
 

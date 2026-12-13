@@ -16,6 +16,24 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 - Instant foreground-app detection via an accessibility service (optional; falls back to dumpsys)
 - Export / import settings as JSON, and copy diagnostics for bug reports
 - UI in Japanese, English, Simplified Chinese, Indonesian, Hindi, Portuguese, Spanish and Russian
+- Screen-off release, optional step-by-step thermal throttling (60→120 → 45→90 → 30→60), per-app auto-measure delay and re-measure, per-session SR / Hz-lock toggles from the notification, and a play-session comparison view grouped by mode
+
+## Intent API (Tasker / MacroDroid)
+
+Send a broadcast with one of these actions to control the app:
+
+- `com.kabukabu.frameinterp.action.START`
+- `com.kabukabu.frameinterp.action.STOP`
+- `com.kabukabu.frameinterp.action.PAUSE_ONCE` (off for the current session)
+- `com.kabukabu.frameinterp.action.CYCLE_MODE`
+- `com.kabukabu.frameinterp.action.REMEASURE_AUTO`
+- `com.kabukabu.frameinterp.action.TOGGLE_SR` (this session only)
+- `com.kabukabu.frameinterp.action.TOGGLE_HZ` (this session only)
+- `com.kabukabu.frameinterp.action.RESET`
+
+Example: `adb shell am broadcast -a com.kabukabu.frameinterp.action.START`
+
+Any app can send these broadcasts. They only start/stop interpolation with the settings already configured in the app; settings cannot be changed through this API. Starting from the background may be blocked by Android/vivo background limits — allowing auto-start for OriginOS-MEMC helps.
 
 ## Requirements
 
@@ -55,6 +73,24 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 - ユーザー補助による前面アプリの即時検出（任意。オフならdumpsysで確認）
 - 設定のJSON書き出し・読み込み、Issue用の診断情報コピー
 - 日本語・英語・簡体字中国語・インドネシア語・ヒンディー語・ポルトガル語・スペイン語・ロシア語UI
+- 画面消灯時の即時解放、高温時の段階的モード降格（60→120→45→90→30→60、任意）、アプリごとの自動計測開始ディレイと再計測、通知からの今回だけSR／Hz固定トグル、モード別プレイ記録比較
+
+## Intent API（Tasker / MacroDroid）
+
+以下のアクションでブロードキャストを送ると操作できます。
+
+- `com.kabukabu.frameinterp.action.START`
+- `com.kabukabu.frameinterp.action.STOP`
+- `com.kabukabu.frameinterp.action.PAUSE_ONCE`（今回だけオフ）
+- `com.kabukabu.frameinterp.action.CYCLE_MODE`（モード切替）
+- `com.kabukabu.frameinterp.action.REMEASURE_AUTO`（自動モード再計測）
+- `com.kabukabu.frameinterp.action.TOGGLE_SR`（今回だけSR切替）
+- `com.kabukabu.frameinterp.action.TOGGLE_HZ`（今回だけHz固定切替）
+- `com.kabukabu.frameinterp.action.RESET`（全部解除）
+
+例：`adb shell am broadcast -a com.kabukabu.frameinterp.action.START`
+
+どのアプリからでも送れます。アプリ内で設定済みの内容で開始・停止するだけで、設定変更はできません。バックグラウンドからの開始はAndroid／vivoの制限で止められることがあります。OriginOS-MEMCの自動起動を許可しておくと通りやすくなります。
 
 ## 必要なもの
 

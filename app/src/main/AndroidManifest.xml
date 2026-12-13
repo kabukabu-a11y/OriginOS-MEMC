@@ -44,6 +44,18 @@
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+            <receiver android:name=".ApiReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.kabukabu.frameinterp.action.START" />
+                <action android:name="com.kabukabu.frameinterp.action.STOP" />
+                <action android:name="com.kabukabu.frameinterp.action.PAUSE_ONCE" />
+                <action android:name="com.kabukabu.frameinterp.action.CYCLE_MODE" />
+                <action android:name="com.kabukabu.frameinterp.action.REMEASURE_AUTO" />
+                <action android:name="com.kabukabu.frameinterp.action.TOGGLE_SR" />
+                <action android:name="com.kabukabu.frameinterp.action.TOGGLE_HZ" />
+                <action android:name="com.kabukabu.frameinterp.action.RESET" />
+            </intent-filter>
+        </receiver>
             <service android:name=".WatchService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
