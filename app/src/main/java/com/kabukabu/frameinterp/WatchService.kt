@@ -137,7 +137,7 @@ class WatchService : Service() {
             ACTION_RESET -> reset()
             ACTION_PAUSE_ONCE -> Thread { try { service?.pauseOnce() } catch (_: Exception) {} }.start()
             ACTION_CYCLE -> Thread { try { service?.cycleMode() } catch (_: Exception) {} }.start()
-            ACTION_OVERLAY_ADJUST -> applyOverlayFlags()
+            ACTION_OVERLAY_ADJUST -> { applyOverlayFlags(); updateOverlay(status) }
         }
         return START_STICKY
     }
@@ -347,8 +347,10 @@ class WatchService : Service() {
 
     private fun updateOverlay(o: JSONObject?) {
         val p = Config.prefs(this)
+        // Adjust mode shows the overlay even outside selected apps,
+        // otherwise there is nothing to drag.
         val want = o != null && p.getBoolean("overlay", false) && Settings.canDrawOverlays(this) &&
-                (!p.getBoolean("overlayOnlySelected", false) || o.optInt("pid") != 0)
+                (overlayAdjust || !p.getBoolean("overlayOnlySelected", false) || o.optInt("pid") != 0)
         if (!want) { removeOverlay(); return }
         val wm = getSystemService(WindowManager::class.java)
         val text = overlayText(o!!)

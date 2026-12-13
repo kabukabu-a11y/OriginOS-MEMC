@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var toggleBtn: Button
     private lateinit var diagView: TextView
+    private var adjustBtn: Button? = null
     private val handler = Handler(Looper.getMainLooper())
     private val prefs get() = Config.prefs(this)
 
@@ -182,6 +183,7 @@ class MainActivity : Activity() {
         // Overlay adjust: touches pass through to the game except while
         // position-adjust mode is on.
         root.addView(Button(this).apply {
+            adjustBtn = this
             fun label() {
                 text = if (WatchService.overlayAdjust)
                     tr("位置調整中（ドラッグで移動・もう一度押すと終了）", "Adjusting position (drag to move, tap again to finish)")
@@ -277,6 +279,12 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        // Leaving the app ends adjust mode, so the overlay never keeps
+        // swallowing game touches because it was left on.
+        if (WatchService.overlayAdjust) {
+            WatchService.sendAdjust(this, false)
+            adjustBtn?.text = tr("オーバーレイ位置調整", "Adjust overlay position")
+        }
         WatchService.diagVisible = false
         handler.removeCallbacks(refresh)
         super.onPause()

@@ -169,12 +169,16 @@ public class FiService extends IFiService.Stub {
 
     @Override public void destroy() throws RemoteException {
         stop = true;
-        endSession();
-        if (loop != null) loop.interrupt();
-        if (pid != 0) fiOff();
-        restoreSnapshot();
-        setTimestats(false);
-        Rms.forceRelease();
+        // Same lock as step(): otherwise a step already running can fiOn()
+        // after fiOff()/restoreSnapshot() and leave interpolation written on.
+        synchronized (lock) {
+            endSession();
+            if (loop != null) loop.interrupt();
+            if (pid != 0) fiOff();
+            restoreSnapshot();
+            setTimestats(false);
+            Rms.forceRelease();
+        }
         System.exit(0);
     }
 
@@ -340,7 +344,7 @@ public class FiService extends IFiService.Stub {
         boolean levelOk = true, statusOk = true;
         try (BufferedReader r = new BufferedReader(new FileReader("/sys/class/power_supply/battery/capacity"))) {
             battLevel = Integer.parseInt(r.readLine().trim());
-        } catch (Exception e) { battLevel = -1; levelOk = false; }
+        } catch (Exception e) { levelOk = false; } // keep previous battLevel: resetting to -1 made the battery block flap on/off between dumpsys reads
         try (BufferedReader r = new BufferedReader(new FileReader("/sys/class/power_supply/battery/status"))) {
             String st = r.readLine().trim();
             charging = st.equals("Charging") || st.equals("Full");
