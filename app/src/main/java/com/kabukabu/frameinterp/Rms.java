@@ -74,6 +74,16 @@ final class Rms {
         return release(b, HANDLE) & release(b, HANDLE + 1);
     }
 
+    /** Release both handles even if this process never voted. The vote
+     *  survives the death of the voting process, so after a Shizuku/FiService
+     *  restart votedFps==0 here but the old vote may still be fixed. */
+    static synchronized boolean forceRelease() {
+        votedFps = 0;
+        IBinder b = binder();
+        if (b == null) return false;
+        return release(b, HANDLE) & release(b, HANDLE + 1);
+    }
+
     private static boolean release(IBinder b, long handle) {
         Parcel d = Parcel.obtain();
         try {

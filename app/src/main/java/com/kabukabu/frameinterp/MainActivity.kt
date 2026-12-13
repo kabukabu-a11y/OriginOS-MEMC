@@ -37,7 +37,10 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         entries = Config.load(this)
-        WatchService.send(this, "")
+        // Only touch the service when it is already running; auto-start is
+        // handled at the end of onCreate. Otherwise merely opening the app
+        // brings back the resident notification after a stop.
+        if (WatchService.running) WatchService.send(this, "")
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 64, 48, 48)
@@ -174,9 +177,27 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         })
-        // Overlay adjust
-        root.addView(TextView(this).apply {
-            text = tr("オーバーレイはドラッグで移動できる", "Drag the overlay to move it"); setPadding(0, 16, 0, 0)
+        root.addView(check("sessionFps", false,
+            tr("プレイ記録に平均FPSを記録（計測負荷あり）", "Record average FPS in play sessions (adds measurement load)")))
+        // Overlay adjust: touches pass through to the game except while
+        // position-adjust mode is on.
+        root.addView(Button(this).apply {
+            fun label() {
+                text = if (WatchService.overlayAdjust)
+                    tr("位置調整中（ドラッグで移動・もう一度押すと終了）", "Adjusting position (drag to move, tap again to finish)")
+                else tr("オーバーレイ位置調整", "Adjust overlay position")
+            }
+            label()
+            setOnClickListener {
+                if (!WatchService.running) {
+                    statusView.text = tr("先に開始してShizukuに接続してね", "Start first so Shizuku is connected")
+                    return@setOnClickListener
+                }
+                val on = !WatchService.overlayAdjust
+                if (on) prefs.edit().putBoolean("overlay", true).apply()
+                WatchService.sendAdjust(this@MainActivity, on)
+                label()
+            }
         })
         val ovLabel = TextView(this)
         fun ovText() { ovLabel.text = tr("オーバーレイ文字サイズ: ", "Overlay text size: ") + prefs.getInt("overlaySize", 13) +
@@ -239,7 +260,8 @@ class MainActivity : Activity() {
         if (upd.isNotEmpty()) root.addView(Button(this).apply {
             text = tr("新しいバージョン v$upd がある（GitHub）", "New version v$upd available (GitHub)")
             setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW,
-                Uri.parse("https://github.com/kabukabu-a11y/OriginOS-MEMC/releases/latest"))) }
+                Uri.parse(prefs.getString("updateUrl", null)
+                    ?: "https://github.com/kabukabu-a11y/OriginOS-MEMC/releases"))) }
         })
 
         setContentView(ScrollView(this).apply { addView(root) })
@@ -309,8 +331,18 @@ class MainActivity : Activity() {
         if (gpuT > 0) sb.append(" GPU: ").append(gpuT).append("℃")
         val fps = o.optInt("fps", -1)
         if (fps >= 0) sb.append("\nFPS: ").append(fps)
-        if (o.optBoolean("paused")) sb.append(tr("（一時停止中: ", " (paused: ")).append(o.optString("pauseReason")).append(")")
-        if (o.optBoolean("compatMaybe")) sb.append("\n").append(tr("非対応端末の可能性（MEMC/rmsが見つからない）", "Possibly unsupported device (no MEMC/rms found)"))
+        val pr = o.optString("pauseReason")
+        if (pr.isNotEmpty()) sb.append("\n").append(when (pr) {
+            "battery" -> tr("電池条件で停止中", "Paused (battery condition)")
+            "hot" -> tr("高温停止中", "Paused (hot)")
+            else -> pr
+        })
+        if (o.optBoolean("compatMaybe")) sb.append("\n").append(tr("非対応端末の可能性（rmsが見つからない）", "Possibly unsupported device (no rms found)"))
+        if (!o.optBoolean("hasFiKey", true)) sb.append("\n").append(tr(
+            "gamecube_frame_interpolationキーがまだない（GameCubeの補間を一度使うと作られる）",
+            "No gamecube_frame_interpolation key yet (created after using GameCube interpolation once)"))
+        val sv = o.optString("settingsVia")
+        if (sv.isNotEmpty()) sb.append("\n").append(tr("設定読み取り: ", "Settings read via: ")).append(sv)
         val cc = o.optInt("conflictCount")
         if (cc > 0) sb.append("\n").append(tr("競合による上書き回数: ", "Conflict overwrites: ")).append(cc)
         val ce = o.optString("configError")
@@ -324,7 +356,7 @@ class MainActivity : Activity() {
             for (i in sessions.length() - 1 downTo maxOf(0, sessions.length() - 5)) {
                 val x = sessions.getJSONObject(i)
                 sb.append("\n").append(x.optString("pkg")).append(" ").append(x.optInt("src")).append("→").append(x.optInt("dst"))
-                    .append(" avg ").append(x.optInt("avgFps")).append("fps")
+                    .append(" avg ").append(x.optInt("avgFps").let { if (it < 0) "-" else "$it" }).append("fps")
                     .append(" max ").append(x.optDouble("maxTemp")).append("℃")
                     .append(" ").append(x.optLong("fiSec")).append("s")
                     .append(tr(" 高温停止", " hot-stops ")).append(x.optInt("hotStops"))

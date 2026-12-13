@@ -65,6 +65,7 @@ object Config {
             .put("manualHz", p.getInt("manualHz", 0))
             .put("battStop", p.getInt("battStop", 0))
             .put("chargingOnly", p.getBoolean("chargingOnly", false))
+            .put("sessionFps", p.getBoolean("sessionFps", false))
             .toString()
     }
 

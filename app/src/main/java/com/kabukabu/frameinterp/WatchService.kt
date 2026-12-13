@@ -39,6 +39,8 @@ class WatchService : Service() {
         const val ACTION_PAUSE_ONCE = "pause_once"
         const val ACTION_CYCLE = "cycle_mode"
         const val ACTION_BOOT = "boot_start"
+        const val ACTION_OVERLAY_ADJUST = "overlay_adjust"
+        @Volatile var overlayAdjust = false
 
         @Volatile var service: IFiService? = null
         @Volatile var running = false
@@ -62,6 +64,15 @@ class WatchService : Service() {
             catch (_: Throwable) { false }
         }
 
+        /** Toggle overlay drag mode. Only while running, so this never
+         *  resurrects the foreground notification on its own. */
+        fun sendAdjust(c: Context, on: Boolean) {
+            overlayAdjust = on
+            if (!running) return
+            try { c.startService(Intent(c, WatchService::class.java).setAction(ACTION_OVERLAY_ADJUST)) }
+            catch (_: Throwable) {}
+        }
+
         /** Push the current settings straight away if connected. */
         fun push(c: Context) {
             val s = service ?: return
@@ -75,6 +86,7 @@ class WatchService : Service() {
     private var lastMeasure: Boolean? = null
     private var lastFgHintClear = false
     private var overlayView: TextView? = null
+    private var overlayLp: WindowManager.LayoutParams? = null
     private var pillView: TextView? = null
     private var lastTile = ""
     private var lastConflictPid = 0
@@ -125,6 +137,7 @@ class WatchService : Service() {
             ACTION_RESET -> reset()
             ACTION_PAUSE_ONCE -> Thread { try { service?.pauseOnce() } catch (_: Exception) {} }.start()
             ACTION_CYCLE -> Thread { try { service?.cycleMode() } catch (_: Exception) {} }.start()
+            ACTION_OVERLAY_ADJUST -> applyOverlayFlags()
         }
         return START_STICKY
     }
@@ -163,6 +176,7 @@ class WatchService : Service() {
         Config.prefs(this).edit().putBoolean("running", false)
             .putBoolean("desiredRunning", false).putBoolean("manualStop", true).apply()
         message = tr("停止中", "Stopped")
+        overlayAdjust = false
         removeOverlay()
         updateTile()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -245,8 +259,11 @@ class WatchService : Service() {
                 .setAutoCancel(true).build()
             getSystemService(NotificationManager::class.java).notify(3, n)
         }
-        if (o.optBoolean("compatMaybe")) message = tr("非対応端末の可能性（MEMC/rmsが見つからない）",
-            "Possibly unsupported device (no MEMC/rms found)")
+        if (o.optBoolean("compatMaybe")) message = tr("非対応端末の可能性（rmsが見つからない）",
+            "Possibly unsupported device (no rms found)")
+        val battMsg = tr("電池条件で停止中", "Paused (battery condition)")
+        if (o.optString("pauseReason") == "battery") message = battMsg
+        else if (message == battMsg) message = tr("稼働中", "Running")
         val cfgErr = o.optString("configError")
         if (cfgErr.isNotEmpty()) message = tr("設定エラー: ", "Config error: ") + cfgErr
         updateOverlay(o)
@@ -293,6 +310,7 @@ class WatchService : Service() {
         return when {
             !running -> ""
             o == null -> tr("接続中", "Connecting")
+            o.optString("pauseReason") == "battery" -> tr("電池条件で停止中", "Paused (battery)")
             o.optBoolean("paused") -> tr("高温停止中", "Paused (hot)")
             o.optBoolean("autoPending") -> tr("自動: 計測中", "Auto: measuring")
             o.optInt("pid") != 0 && o.optInt("src") > 0 -> "${o.optInt("src")}→${o.optInt("dst")}"
@@ -342,7 +360,8 @@ class WatchService : Service() {
             val lp = WindowManager.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    (if (overlayAdjust) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
                 PixelFormat.TRANSLUCENT
             ).apply { gravity = Gravity.TOP or Gravity.START
                 x = p.getInt("overlayX", 24); y = p.getInt("overlayY", 120) }
@@ -363,7 +382,7 @@ class WatchService : Service() {
                 }
             }
             view.text = text
-            try { wm.addView(view, lp); overlayView = view } catch (_: Exception) { return }
+            try { wm.addView(view, lp); overlayView = view; overlayLp = lp } catch (_: Exception) { return }
         }
         tv.textSize = p.getInt("overlaySize", 13).toFloat()
         val alpha = p.getInt("overlayAlpha", 40)
@@ -376,19 +395,34 @@ class WatchService : Service() {
 
     private fun removeOverlay() {
         overlayView?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
-        overlayView = null
+        overlayView = null; overlayLp = null
+    }
+
+    /** Normally the overlay lets touches through to the game; it only
+     *  accepts drags while position-adjust mode is on. */
+    private fun applyOverlayFlags() {
+        val v = overlayView ?: return
+        val lp = overlayLp ?: return
+        lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            (if (overlayAdjust) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        try { getSystemService(WindowManager::class.java).updateViewLayout(v, lp) } catch (_: Exception) {}
     }
 
     // ---- update check ----
     private fun checkUpdate() {
         Thread {
             try {
-                val conn = java.net.URL("https://api.github.com/repos/kabukabu-a11y/OriginOS-MEMC/releases/latest")
+                // /releases/latest excludes prereleases and every release here
+                // is a prerelease, so it always 404s. Take the newest entry.
+                val conn = java.net.URL("https://api.github.com/repos/kabukabu-a11y/OriginOS-MEMC/releases?per_page=1")
                     .openConnection() as java.net.HttpURLConnection
                 conn.connectTimeout = 8000; conn.readTimeout = 8000
                 conn.setRequestProperty("Accept", "application/vnd.github+json")
                 val body = conn.inputStream.bufferedReader().readText()
-                val tag = JSONObject(body).optString("tag_name").removePrefix("v")
+                val rel = org.json.JSONArray(body).optJSONObject(0) ?: return@Thread
+                val tag = rel.optString("tag_name").removePrefix("v")
+                val url = rel.optString("html_url",
+                    "https://github.com/kabukabu-a11y/OriginOS-MEMC/releases")
                 val cur = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
                 fun parts(v: String) = v.split(".").map { it.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
                 val a = parts(tag); val b = parts(cur)
@@ -398,7 +432,8 @@ class WatchService : Service() {
                     if (x != y) { newer = x > y; break }
                 }
                 if (newer && tag.isNotEmpty()) {
-                    Config.prefs(this).edit().putString("updateAvailable", tag).apply()
+                    Config.prefs(this).edit().putString("updateAvailable", tag)
+                        .putString("updateUrl", url).apply()
                     handler.post {
                         message = tr("新しいバージョン v$tag がある", "New version v$tag available")
                         val n = Notification.Builder(this, "fi").also { channel() }
@@ -406,12 +441,13 @@ class WatchService : Service() {
                             .setContentTitle("OriginOS-MEMC v$tag")
                             .setContentText(tr("新しいバージョンが出ている", "A new version is available"))
                             .setContentIntent(PendingIntent.getActivity(this, 21,
-                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
-                                    "https://github.com/kabukabu-a11y/OriginOS-MEMC/releases/latest")),
+                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)),
                                 PendingIntent.FLAG_IMMUTABLE))
                             .setAutoCancel(true).build()
                         getSystemService(NotificationManager::class.java).notify(4, n)
                     }
+                } else {
+                    Config.prefs(this).edit().remove("updateAvailable").remove("updateUrl").apply()
                 }
             } catch (_: Exception) {}
         }.start()

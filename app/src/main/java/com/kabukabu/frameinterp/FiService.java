@@ -71,6 +71,10 @@ public class FiService extends IFiService.Stub {
     private volatile int maxTemp = 0, hotStops = 0;
     private volatile String lastSession = "";
     private volatile boolean throttled = false;
+    private volatile int preThrottleSrc = 0, preThrottleDst = 0;
+    private volatile boolean settingsExecOnly = false;
+    private volatile boolean sessionFps = false;
+    private volatile long battDumpAt = 0;
     private final java.util.List<Integer> autoSamples = new ArrayList<>();
 
     public FiService() {}
@@ -80,7 +84,7 @@ public class FiService extends IFiService.Stub {
       synchronized (lock) {
         try {
             if (!compatChecked) checkCompat();
-            if (!configured) { configured = true; restoreSnapshot(); }
+            if (!configured) { configured = true; restoreSnapshot(); Rms.forceRelease(); }
             JSONObject o = new JSONObject(json);
             List<Game> g = new ArrayList<>();
             JSONArray a = o.getJSONArray("games");
@@ -105,6 +109,7 @@ public class FiService extends IFiService.Stub {
             manualHz = o.optInt("manualHz", 0);
             battStop = o.optInt("battStop", 0);
             chargingOnly = o.optBoolean("chargingOnly", false);
+            sessionFps = o.optBoolean("sessionFps", false);
             // Turn off what is running when its entry was removed or changed;
             // otherwise the old values would stay written.
             if (pid != 0) {
@@ -135,12 +140,24 @@ public class FiService extends IFiService.Stub {
     }
 
     private static final int[][] MODES = {{30,60},{45,90},{48,144},{55,165},{60,120},{60,180}};
+    // Notification/tile cycling must not land on 60->180 (185 mode) by accident.
+    private static final int[][] CYCLE_MODES = {{30,60},{45,90},{48,144},{55,165},{60,120}};
     @Override public void cycleMode() throws RemoteException {
         synchronized (lock) {
             if (pid == 0 || src <= 0) return;
-            int idx = 0;
-            for (int i = 0; i < MODES.length; i++) if (MODES[i][0] == src && MODES[i][1] == dst) idx = i;
-            int[] m = MODES[(idx + 1) % MODES.length];
+            int idx = -1;
+            for (int i = 0; i < CYCLE_MODES.length; i++)
+                if (CYCLE_MODES[i][0] == src && CYCLE_MODES[i][1] == dst) idx = i;
+            int[] m;
+            if (idx >= 0) {
+                m = CYCLE_MODES[(idx + 1) % CYCLE_MODES.length];
+            } else {
+                // Currently outside the cycle (e.g. 60->180): go to the same-src
+                // cycle entry if there is one, otherwise the first entry.
+                m = CYCLE_MODES[0];
+                for (int[] c : CYCLE_MODES) if (c[0] == src) { m = c; break; }
+            }
+            throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
             src = m[0]; dst = m[1];
             fiOn();
         }
@@ -157,7 +174,7 @@ public class FiService extends IFiService.Stub {
         if (pid != 0) fiOff();
         restoreSnapshot();
         setTimestats(false);
-        Rms.release();
+        Rms.forceRelease();
         System.exit(0);
     }
 
@@ -169,14 +186,14 @@ public class FiService extends IFiService.Stub {
         pid = 0; cur = null; pkg = ""; paused = false;
         offAll();
         restoreSnapshot();
-        Rms.release();
+        Rms.forceRelease();
         conflictCount = 0; skipPid = 0;
       }
     }
 
     @Override public void setMeasure(boolean on) throws RemoteException {
         measure = on;
-        if (!on && autoSince == 0) setTimestats(false);
+        if (!on && autoSince == 0 && !(sessionFps && pid != 0)) setTimestats(false);
     }
 
     @Override public void setForeground(String p) throws RemoteException {
@@ -200,7 +217,8 @@ public class FiService extends IFiService.Stub {
             o.put("configError", configError);
             o.put("conflictCount", conflictCount);
             o.put("conflict", conflictCount >= 3);
-            o.put("compatMaybe", compatChecked && (!hasFiKey || !hasRms));
+            o.put("compatMaybe", compatChecked && !hasRms);
+            o.put("settingsVia", settingsExecOnly ? "exec" : "provider");
             o.put("hasFiKey", hasFiKey); o.put("hasRms", hasRms); o.put("brand", brand);
             o.put("battLevel", battLevel); o.put("charging", charging);
             o.put("pauseReason", pauseReason);
@@ -224,7 +242,11 @@ public class FiService extends IFiService.Stub {
         } catch (Exception e) { return ""; }
     }
     String get(String ns, String key) {
-        if (ctx != null) {
+        // The UserService runs as shell uid but ctx carries the app package,
+        // so the provider query can be rejected ("package does not belong to
+        // 2000"). On the first failure, stick to exec instead of paying an
+        // exception + exec on every read.
+        if (ctx != null && !settingsExecOnly) {
             try {
                 android.database.Cursor c = ctx.getContentResolver().query(
                     android.net.Uri.parse("content://settings/" + ns), new String[]{"value"},
@@ -234,7 +256,10 @@ public class FiService extends IFiService.Stub {
                     c.close();
                     return v == null ? "null" : v;
                 }
-            } catch (Throwable ignored) {}
+                settingsExecOnly = true;
+            } catch (Throwable t) {
+                settingsExecOnly = true;
+            }
         }
         return exec("settings", "get", ns, key);
     }
@@ -312,13 +337,32 @@ public class FiService extends IFiService.Stub {
         sessionStart = 0;
     }
     private void readBatteryLevel() {
+        boolean levelOk = true, statusOk = true;
         try (BufferedReader r = new BufferedReader(new FileReader("/sys/class/power_supply/battery/capacity"))) {
             battLevel = Integer.parseInt(r.readLine().trim());
-        } catch (Exception e) { battLevel = -1; }
+        } catch (Exception e) { battLevel = -1; levelOk = false; }
         try (BufferedReader r = new BufferedReader(new FileReader("/sys/class/power_supply/battery/status"))) {
             String st = r.readLine().trim();
             charging = st.equals("Charging") || st.equals("Full");
-        } catch (Exception e) { charging = false; }
+        } catch (Exception e) { statusOk = false; }
+        if (levelOk && statusOk) return;
+        // sysfs unreadable on some devices: fall back to dumpsys battery
+        // (throttled, it is not cheap). Without this, "charging only" would
+        // read as never charging and interpolation would never start.
+        long now = System.currentTimeMillis();
+        if (now - battDumpAt < 10000) return;
+        battDumpAt = now;
+        for (String line : exec("dumpsys", "battery").split("\n")) {
+            String t = line.trim();
+            try {
+                if (!levelOk && t.startsWith("level:")) battLevel = Integer.parseInt(t.substring(6).trim());
+                // BatteryManager status: 2=charging, 5=full
+                if (!statusOk && t.startsWith("status:")) {
+                    int st = Integer.parseInt(t.substring(7).trim());
+                    charging = st == 2 || st == 5;
+                }
+            } catch (Exception ignored) {}
+        }
     }
     private boolean batteryBlocked() {
         readBatteryLevel();
@@ -466,6 +510,14 @@ public class FiService extends IFiService.Stub {
         return new int[]{60, 120};
     }
 
+    /** Highest real pair with dst<=120 whose src does not exceed the current
+     *  src (60->120, 55/48->45->90). */
+    static int[] throttleMode(int src) {
+        int[] best = {30, 60};
+        for (int[] m : MODES) if (m[1] <= 120 && m[0] <= src && m[1] > best[1]) best = m;
+        return best;
+    }
+
     private boolean alive(int p) {
         if (p == 0) return false;
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/" + p + "/cmdline"))) {
@@ -489,7 +541,7 @@ public class FiService extends IFiService.Stub {
     private long step(int n) {
         if (pid == 0 || !alive(pid)) {
             if (pid != 0) endSession();
-            pid = 0; pkg = ""; cur = null; autoSince = 0; paused = false; pauseReason = "";
+            pid = 0; pkg = ""; cur = null; autoSince = 0; paused = false; pauseReason = ""; throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
             if (skipPid != 0 && !new File("/proc/" + skipPid).isDirectory()) skipPid = 0;
             String curGame = get("secure", "current_game_package");
             String fg = foregroundPkg();
@@ -505,9 +557,9 @@ public class FiService extends IFiService.Stub {
                 if (!measure) setTimestats(false);
                 return fgHint.isEmpty() ? 3000 : 1000;
             }
-            if (batteryBlocked()) return 5000;
+            if (batteryBlocked()) { pauseReason = "battery"; return 5000; }
             cur = pick; pkg = pick.pkg; hz = pick.hz; pid = pickPid;
-            conflictCount = 0; throttled = false;
+            conflictCount = 0; throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
             if (pick.auto()) {
                 src = 0; dst = 0; autoSince = System.currentTimeMillis(); lastFps = -1;
                 autoSamples.clear();
@@ -552,13 +604,23 @@ public class FiService extends IFiService.Stub {
             int t = readTemp();
             if (t > maxTemp) maxTemp = t;
             if (measure && hotSource.equals("battery")) readTemps();
-            if (!measure) { readFps(); if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; } }
-            else if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; }
+            // Average-FPS recording keeps SurfaceFlinger timestats on, so it
+            // is opt-in (sessionFps); the overlay path already measures.
+            if (measure) { if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; } }
+            else if (sessionFps) { readFps(); if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; } }
+            else if (autoSince == 0) setTimestats(false);
             if (batteryBlocked()) { paused = true; pauseReason = "battery"; fiOff(); return 5000; }
             if (t >= hotFor()) { paused = true; pauseReason = "hot"; hotStops++; fiOff(); return 5000; }
-            // thermal throttle: step dst down before full stop
-            if (t >= hotFor() - 20 && dst > 120 && !throttled) { throttled = true; dst = 120; fiOn(); }
-            else if (t <= hotFor() - 40 && throttled && cur != null && cur.dst > 0) { throttled = false; dst = cur.dst == 185 ? 180 : cur.dst; fiOn(); }
+            // Thermal throttle: step down to a real mode pair before the full
+            // stop. Only changing dst would invent pairs like 48->120.
+            if (t >= hotFor() - 20 && dst > 120 && !throttled) {
+                preThrottleSrc = src; preThrottleDst = dst;
+                int[] m = throttleMode(src);
+                throttled = true; src = m[0]; dst = m[1]; fiOn();
+            } else if (t <= hotFor() - 40 && throttled && preThrottleDst > 0) {
+                throttled = false; src = preThrottleSrc; dst = preThrottleDst;
+                preThrottleSrc = 0; preThrottleDst = 0; fiOn();
+            }
             String fg = foregroundPkg();
             String curGame = get("secure", "current_game_package");
             if (!pkg.equals(fg) && !pkg.equals(curGame)) { endSession(); fiOff(); pid = 0; return 500; }

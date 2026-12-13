@@ -30,7 +30,6 @@ object I18n {
         "オーバーレイ: リフレッシュレート" to arrayOf("悬浮窗：刷新率", "Overlay: refresh rate", "ओवरले: रिफ्रेश रेट", "Overlay: taxa de atualização", "Overlay: frecuencia", "Оверлей: частота"),
         "オーバーレイ: 選択したアプリでのみ表示" to arrayOf("悬浮窗：仅在所选应用显示", "Overlay: hanya di aplikasi terpilih", "ओवरले: केवल चुने ऐप में", "Overlay: só nos apps selecionados", "Overlay: solo en apps elegidas", "Оверлей: только в выбранных приложениях"),
         "オーバーレイ: 電池温度" to arrayOf("悬浮窗：电池温度", "Overlay: suhu baterai", "ओवरले: बैटरी तापमान", "Overlay: temp. bateria", "Overlay: temp. batería", "Оверлей: темп. батареи"),
-        "オーバーレイはドラッグで移動できる" to arrayOf("可拖动悬浮窗移动位置", "Seret overlay untuk memindahkan", "ओवरले को ड्रैग करके हटाएँ", "Arraste o overlay para mover", "Arrastra el overlay para moverlo", "Оверлей можно перетаскивать"),
         "オーバーレイ文字サイズ: " to arrayOf("悬浮窗字号：", "Ukuran teks overlay: ", "ओवरले टेक्स्ट आकार: ", "Tamanho do texto do overlay: ", "Tamaño de texto del overlay: ", "Размер текста оверлея: "),
         "キャンセル" to arrayOf("取消", "Batal", "रद्द करें", "Cancelar", "Cancelar", "Отмена"),
         "クリップボードにコピーした" to arrayOf("已复制到剪贴板", "Disalin ke clipboard", "क्लिपबोर्ड पर कॉपी किया", "Copiado para a área de transferência", "Copiado al portapapeles", "Скопировано в буфер обмена"),
@@ -107,7 +106,6 @@ object I18n {
         "電池残量で停止: " to arrayOf("按电量停止：", "Berhenti pada level baterai: ", "बैटरी स्तर पर रोकें: ", "Parar no nível de bateria: ", "Detener al nivel de batería: ", "Остановка по уровню батареи: "),
         "電池温度" to arrayOf("电池温度", "Suhu baterai", "बैटरी तापमान", "Temp. bateria", "Temp. batería", "Темп. батареи"),
         "電池温度: " to arrayOf("电池温度：", "Baterai: ", "बैटरी: ", "Bateria: ", "Batería: ", "Батарея: "),
-        "非対応端末の可能性（MEMC/rmsが見つからない）" to arrayOf("可能为不支持的设备（未找到MEMC/rms）", "Kemungkinan perangkat tidak didukung (MEMC/rms tidak ditemukan)", "संभवतः असमर्थित डिवाइस (MEMC/rms नहीं मिला)", "Possível dispositivo não suportado (sem MEMC/rms)", "Posible dispositivo no compatible (sin MEMC/rms)", "Возможно, устройство не поддерживается (нет MEMC/rms)"),
         "高温のためモードを下げている" to arrayOf("因高温已降低模式", "Mode diturunkan karena panas", "गर्मी के कारण मोड घटाया", "Modo reduzido por calor", "Modo reducido por calor", "Режим снижен из-за нагрева"),
         "高温停止: " to arrayOf("高温停止：", "Berhenti karena panas: ", "थर्मल रोक: ", "Parada térmica: ", "Parada térmica: ", "Тепловая остановка: "),
         "高温停止に使う温度を選ぶ" to arrayOf("选择高温停止所用温度", "Pilih suhu untuk berhenti karena panas", "थर्मल रोक के लिए तापमान चुनें", "Escolher temperatura da parada térmica", "Elegir temperatura de parada térmica", "Выбрать температуру тепловой остановки"),
@@ -115,5 +113,12 @@ object I18n {
         "（一時停止中: " to arrayOf("（已暂停：", " (jeda: ", " (रुका: ", " (pausado: ", " (pausado: ", " (пауза: "),
         "（充電中）" to arrayOf("（充电中）", " (mengisi daya)", " (चार्जिंग)", " (carregando)", " (cargando)", " (зарядка)"),
         "（自動）" to arrayOf("（自动）", " (otomatis)", " (ऑटो)", " (auto)", " (auto)", " (авто)"),
+        "gamecube_frame_interpolationキーがまだない（GameCubeの補間を一度使うと作られる）" to arrayOf("尚无 gamecube_frame_interpolation 键（使用一次 GameCube 插帧后会生成）", "Belum ada kunci gamecube_frame_interpolation (dibuat setelah memakai interpolasi GameCube sekali)", "gamecube_frame_interpolation कुंजी अभी नहीं है (GameCube इंटरपोलेशन एक बार उपयोग करने पर बनती है)", "Ainda não há a chave gamecube_frame_interpolation (criada após usar a interpolação do GameCube uma vez)", "Aún no existe la clave gamecube_frame_interpolation (se crea tras usar la interpolación de GameCube una vez)", "Ключа gamecube_frame_interpolation пока нет (создаётся после одного использования интерполяции GameCube)"),
+        "オーバーレイ位置調整" to arrayOf("调整悬浮窗位置", "Atur posisi overlay", "ओवरले स्थिति समायोजित करें", "Ajustar posição do overlay", "Ajustar posición del overlay", "Настроить положение оверлея"),
+        "プレイ記録に平均FPSを記録（計測負荷あり）" to arrayOf("在游玩记录中记录平均FPS（有测量负载）", "Catat FPS rata-rata di riwayat sesi (ada beban pengukuran)", "प्ले सत्र में औसत FPS रिकॉर्ड करें (मापन भार है)", "Registrar FPS médio nas sessões (carga de medição)", "Registrar FPS medio en sesiones (carga de medición)", "Записывать средний FPS в сессиях (нагрузка измерения)"),
+        "位置調整中（ドラッグで移動・もう一度押すと終了）" to arrayOf("调整位置中（拖动移动，再点一次结束）", "Mengatur posisi (seret untuk memindah, ketuk lagi untuk selesai)", "स्थिति समायोजन (ड्रैग करके हटाएँ, समाप्त करने के लिए फिर दबाएँ)", "Ajustando posição (arraste para mover, toque de novo para terminar)", "Ajustando posición (arrastra para mover, toca otra vez para terminar)", "Настройка положения (перетащите, нажмите ещё раз для завершения)"),
+        "設定読み取り: " to arrayOf("设置读取方式：", "Baca pengaturan via: ", "सेटिंग पढ़ना: ", "Leitura de configurações via: ", "Lectura de ajustes vía: ", "Чтение настроек через: "),
+        "電池条件で停止中" to arrayOf("因电池条件已停止", "Berhenti karena kondisi baterai", "बैटरी शर्त से रुका", "Pausado (condição da bateria)", "Pausado (condición de batería)", "Пауза (условие батареи)"),
+        "非対応端末の可能性（rmsが見つからない）" to arrayOf("可能为不支持的设备（未找到rms）", "Kemungkinan perangkat tidak didukung (rms tidak ditemukan)", "संभवतः असमर्थित डिवाइस (rms नहीं मिला)", "Possível dispositivo não suportado (sem rms)", "Posible dispositivo no compatible (sin rms)", "Возможно, устройство не поддерживается (нет rms)"),
     )
 }
