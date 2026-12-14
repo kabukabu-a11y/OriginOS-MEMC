@@ -65,8 +65,15 @@ class WatchService : Service() {
         /** Test-apply interpolation to the app currently in front, even if
          *  it is not in the list. Toggles off when already testing it. */
         fun testForeground(c: Context) {
-            val fg = AppSwitchService.foreground
             val p = Config.prefs(c)
+            // Tapping the in-app button makes us the foreground app, so fall
+            // back to the last external app seen. Toggling off must work
+            // from our UI too, so check the active test entry first.
+            val active = p.getString("tempPkg", "") ?: ""
+            val seen = if (AppSwitchService.foreground != c.packageName)
+                AppSwitchService.foreground else AppSwitchService.lastExternalForeground
+            // No external app seen yet: still allow toggling an active test off.
+            val fg = if (seen.isEmpty() || seen == c.packageName) active else seen
             if (fg.isEmpty() || fg == c.packageName) {
                 message = tr("前面アプリが分からない（ユーザー補助をオンにして）",
                     "Foreground app unknown (turn on accessibility)")
@@ -339,6 +346,10 @@ class WatchService : Service() {
             handler.post {
                 if (!ok) {
                     running = false
+                    // Clear desiredRunning too, or tick() retries startRoot()
+                    // every 2s forever when su is denied.
+                    Config.prefs(this@WatchService).edit()
+                        .putBoolean("running", false).putBoolean("desiredRunning", false).apply()
                     message = tr("rootが使えない（suが許可されていない）", "Root unavailable (su not granted)")
                     updateTile(); FiWidget.refresh(this@WatchService)
                     return@post
@@ -347,6 +358,8 @@ class WatchService : Service() {
                     RootService.bind(Intent(this, RootFiService::class.java), conn)
                 } catch (e: Throwable) {
                     running = false
+                    Config.prefs(this@WatchService).edit()
+                        .putBoolean("running", false).putBoolean("desiredRunning", false).apply()
                     message = tr("接続に失敗: ", "Connect failed: ") + e.message
                     updateTile()
                 }
@@ -636,16 +649,31 @@ class WatchService : Service() {
             }
         }
         // Temperature color: white, yellow near throttle, red at the limit.
+        // Watch the same temperature source the thermal stop uses
+        // (hotSource), in tenths of a degree like the hot limit.
         val battT = o.optInt("battery")
+        val cpuT10 = o.optInt("cpuTemp", -1) * 10
+        val gpuT10 = o.optInt("gpuTemp", -1) * 10
+        val watched = when (p.getString("hotSource", "battery")) {
+            "cpu" -> if (cpuT10 > 0) cpuT10 else battT
+            "gpu" -> if (gpuT10 > 0) gpuT10 else battT
+            "max" -> maxOf(battT, cpuT10, gpuT10)
+            else -> battT
+        }
         val hot = p.getInt("hot", 450)
         tv.setTextColor(when {
-            battT >= hot -> Color.RED
-            battT >= hot - 30 -> Color.YELLOW
+            watched >= hot -> Color.RED
+            watched >= hot - 30 -> Color.YELLOW
             else -> Color.WHITE
         })
         tv.textSize = p.getInt("overlaySize", 13).toFloat()
         val alpha = p.getInt("overlayAlpha", 40)
-        tv.setBackgroundColor(android.graphics.Color.argb(alpha * 255 / 100, 0, 0, 0))
+        // Slightly rounded corners instead of a sharp black rectangle.
+        tv.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 10f * resources.displayMetrics.density
+            setColor(android.graphics.Color.argb(alpha * 255 / 100, 0, 0, 0))
+        }
         if (tv.text != text) {
             tv.text = text
             try { wm.updateViewLayout(tv, tv.layoutParams) } catch (_: Exception) {}

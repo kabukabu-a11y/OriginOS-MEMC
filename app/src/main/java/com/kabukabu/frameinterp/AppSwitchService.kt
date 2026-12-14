@@ -9,6 +9,10 @@ class AppSwitchService : AccessibilityService() {
     companion object {
         @Volatile var instance: AppSwitchService? = null
         @Volatile var foreground = ""
+        /** Last foreground app that is not this app itself. The test-apply
+         *  button lives in our own UI, so by the time it is tapped
+         *  [foreground] is always us; this remembers the game behind. */
+        @Volatile var lastExternalForeground = ""
     }
 
     override fun onServiceConnected() { instance = this }
@@ -23,6 +27,7 @@ class AppSwitchService : AccessibilityService() {
         } catch (_: Exception) { false }
         if (!isActivity || pkg == foreground) return
         foreground = pkg
+        if (pkg != packageName) lastExternalForeground = pkg
         val s = WatchService.service ?: return
         Thread { try { s.setForeground(pkg) } catch (_: Exception) {} }.start()
     }

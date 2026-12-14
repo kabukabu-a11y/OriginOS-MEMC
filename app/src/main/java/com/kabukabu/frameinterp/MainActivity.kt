@@ -40,6 +40,9 @@ class MainActivity : Activity() {
     private var warnCard: LinearLayout? = null
     private var warnDismissed = false
     private var setupOverlay: FrameLayout? = null
+    private var setupBack: (() -> Unit)? = null
+    private var mainScroll: ScrollView? = null
+    private var currentTab = 0
     private var navIndicator: View? = null
     private var navLabels: List<TextView> = emptyList()
     private lateinit var toggleBtn: Button
@@ -204,6 +207,7 @@ class MainActivity : Activity() {
             pages.forEach { holder.addView(it) }
             addView(holder)
         }
+        mainScroll = scroll
         content.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(content, FrameLayout.LayoutParams(
@@ -249,7 +253,7 @@ class MainActivity : Activity() {
         buildSettings(pages[3])
 
         setContentView(root)
-        selectTab(0, pages, nav)
+        selectTab(prefs.getInt("currentTab", 0).coerceIn(0, 3), pages, nav)
         if (!prefs.getBoolean("setupDone", false)) showSetup(root)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
@@ -257,6 +261,9 @@ class MainActivity : Activity() {
     }
 
     private fun selectTab(i: Int, pages: List<LinearLayout>, nav: FrameLayout) {
+        currentTab = i
+        prefs.edit().putInt("currentTab", i).apply()
+        mainScroll?.scrollTo(0, 0)
         pages.forEachIndexed { j, p -> p.visibility = if (j == i) View.VISIBLE else View.GONE }
         navLabels.forEachIndexed { j, tv ->
             if (j == i) {
@@ -432,7 +439,10 @@ class MainActivity : Activity() {
         page.addView(card().apply {
             addView(sectionHeader(tr("対象アプリ", "Target apps")))
             addView(filledButton(tr("アプリを追加", "Add app")) { pickApp() })
-            addView(tonalButton(tr("プリセットを追加（原神/ブロスタ/クラロワ）", "Add presets (Genshin / Brawl Stars / Clash Royale)")) { addPresets() })
+            addView(tonalButton(tr("プリセットを追加（人気ゲーム）", "Add presets (popular games)")) { addPresets() })
+            addView(labelText(tr(
+                "原神 / ゼンゼロ / スターレイル / 鳴潮 / ブルアカ / ウマ娘 / FGO / モンスト / ブロスタ / クラロワ / PUBG / CoD Mobile など。インストール済みのものだけ追加する。",
+                "Genshin, Zenless Zone Zero, Honkai: Star Rail, Wuthering Waves, Blue Archive, Uma Musume, FGO, Monster Strike, Brawl Stars, Clash Royale, PUBG, CoD Mobile and more. Only installed games are added."), 13f, sub = true))
         })
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         page.addView(listBox)
@@ -743,7 +753,7 @@ class MainActivity : Activity() {
                 if (e.chargeDst > 0) add(tr("充電中: ${e.chargeSrc}→${e.chargeDst}", "charging: ${e.chargeSrc}→${e.chargeDst}"))
             }
             extra.forEach { badges.addView(badge(it)) }
-            texts.addView(ScrollView(this).apply {
+            texts.addView(HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(badges)
             })
@@ -777,7 +787,14 @@ class MainActivity : Activity() {
         val sb = StringBuilder()
         val st0 = WatchService.status
         sb.append(tr("現在のHz: ", "Current Hz: ")).append(st0?.optInt("hz") ?: 0).append("\n")
-        sb.append("Shizuku: ").append(if (Shizuku.pingBinder()) tr("起動中", "running") else tr("停止", "stopped")).append("\n")
+        if (WatchService.rootMode(this)) {
+            sb.append("root: ").append(
+                if (WatchService.running && WatchService.service != null) tr("稼働中", "Running")
+                else if (WatchService.running) tr("接続中", "Connecting")
+                else tr("停止", "stopped")).append("\n")
+        } else {
+            sb.append("Shizuku: ").append(if (Shizuku.pingBinder()) tr("起動中", "running") else tr("停止", "stopped")).append("\n")
+        }
         sb.append(tr("前面アプリ検出: ", "App detection: "))
             .append(if (AppSwitchService.instance != null) tr("ユーザー補助", "accessibility") else "dumpsys").append("\n")
         val o = WatchService.status
@@ -1023,10 +1040,30 @@ class MainActivity : Activity() {
     }
 
     private fun addPresets() {
+        // Popular games with well-known package names; only installed ones
+        // are added. Heavy 3D titles get 45->90 / 60->120, lighter or
+        // variable-fps titles get auto (-1) so the measured fps decides.
         val presets = listOf(
-            Triple("com.miHoYo.GenshinImpact", 45, 90),
-            Triple("com.supercell.brawlstars", 60, 120),
-            Triple("com.supercell.clashroyale", 60, 120)
+            Triple("com.miHoYo.GenshinImpact", 45, 90),          // 原神 (global)
+            Triple("com.miHoYo.Yuanshen", 45, 90),               // 原神 (CN)
+            Triple("com.HoYoverse.Nap", 60, 120),                // ゼンゼロ
+            Triple("com.HoYoverse.hkrpgoversea", 60, 120),       // 崩壊：スターレイル (global)
+            Triple("com.miHoYo.hkrpg", 60, 120),                 // 崩壊：スターレイル (CN)
+            Triple("com.kurogame.wutheringwaves.global", 60, 120), // 鳴潮
+            Triple("com.YostarJP.BlueArchive", 60, 120),         // ブルアカ (JP)
+            Triple("com.nexon.bluearchive", 60, 120),            // ブルアカ (global)
+            Triple("jp.co.cygames.umamusume", -1, 0),            // ウマ娘
+            Triple("com.aniplex.fategrandorder", 30, 60),        // FGO (JP)
+            Triple("jp.co.mixi.monsterstrike", 60, 120),         // モンスト
+            Triple("com.supercell.brawlstars", 60, 120),         // ブロスタ
+            Triple("com.supercell.clashroyale", 60, 120),        // クラロワ
+            Triple("com.supercell.clashofclans", 60, 120),       // クラクラ
+            Triple("com.tencent.ig", 60, 120),                   // PUBG Mobile
+            Triple("com.pubg.krmobile", 60, 120),                // PUBG Mobile (KR/JP)
+            Triple("com.activision.callofduty.shooter", 60, 120),// CoD Mobile
+            Triple("com.nianticlabs.pokemongo", -1, 0),          // Pokémon GO
+            Triple("com.mojang.minecraftpe", 60, 120),           // Minecraft
+            Triple("com.roblox.client", 60, 120)                 // Roblox
         )
         var added = 0
         for ((pkg, src, dst) in presets) {
@@ -1114,6 +1151,13 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("setupDone", true).apply()
             (overlay.parent as? ViewGroup)?.removeView(overlay)
             setupOverlay = null
+            setupBack = null
+            // Rebuild so switches changed in the wizard are reflected in the
+            // already-built tabs (currentTab is restored in onCreate).
+            recreate()
+        }
+        setupBack = {
+            if (page > 0) { page--; renderPage() } else finish()
         }
         val nextBtn = filledButton("") {}
         val skipBtn = outlinedButton(tr("スキップ", "Skip")) { finish() }
@@ -1366,6 +1410,15 @@ class MainActivity : Activity() {
             dialog.dismiss()
         }
         dialog.show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // The setup wizard is an overlay, not an activity: back should step
+        // back / close it instead of exiting the app.
+        val back = setupBack
+        if (setupOverlay != null && back != null) { back(); return }
+        @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     private fun startService() {

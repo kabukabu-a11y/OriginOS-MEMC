@@ -153,6 +153,7 @@ public class FiService extends IFiService.Stub {
             boolean newSr = o.optBoolean("sr", false);
             boolean newEco = o.optBoolean("ecoRewrite", true);
             String oldKey = cur == null ? null : cur.key();
+            int oldCap = effCap();
             boolean globalsChanged = newHzLock != hzLock || newSr != srOn || newEco != ecoRewrite;
             ecoRewrite = newEco;
             hzAutoDetect = o.optBoolean("hzAutoDetect", true);
@@ -171,12 +172,18 @@ public class FiService extends IFiService.Stub {
             gradualThrottle = o.optBoolean("gradualThrottle", false);
             dstCap = o.optInt("dstCap", 0);
             hotGuard = o.optInt("hotGuard", 0);
+            // A changed output cap (profile / panel Hz) must re-apply to a
+            // running fixed mode too, not just to auto mode.
+            if (effCap() != oldCap) globalsChanged = true;
             // Turn off what is running when its entry was removed or changed;
             // otherwise the old values would stay written.
             if (pid != 0) {
                 boolean same = false;
                 for (Game x : g) if (x.key().equals(oldKey)) { same = true; break; }
-                if (!same || globalsChanged) { fiOff(); pid = 0; cur = null; pkg = ""; paused = false; }
+                if (!same || globalsChanged) { fiOff(); pid = 0; cur = null; pkg = ""; paused = false;
+                    pauseReason = ""; autoSince = 0; autoBackground = false; pendingUntil = 0;
+                    battLowered = false; chargeModeOn = false; srOnce = -1; hzOnce = -1;
+                    throttled = false; preThrottleSrc = 0; preThrottleDst = 0; }
             }
             if (loop == null) { loop = new Thread(this::run, "fi-loop"); loop.start(); }
             configError = "";
@@ -240,6 +247,7 @@ public class FiService extends IFiService.Stub {
                 m = CYCLE_MODES[0];
                 for (int[] c : CYCLE_MODES) if (c[0] == src) { m = c; break; }
             }
+            m = capMode(m, effCap());
             throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
             battLowered = false; chargeModeOn = false;
             src = m[0]; dst = m[1]; baseSrc = src; baseDst = dst;
@@ -980,7 +988,8 @@ public class FiService extends IFiService.Stub {
             if (batteryBlocked()) {
                 // Keep the slot so the pause shows and leaving is detected,
                 // instead of re-picking every few seconds.
-                src = pick.auto() ? 0 : pick.src; dst = pick.auto() ? 0 : pick.dst;
+                if (pick.auto()) { src = 0; dst = 0; }
+                else { int[] mm = capMode(new int[]{pick.src, pick.dst}, effCap()); src = mm[0]; dst = mm[1]; }
                 baseSrc = src; baseDst = dst;
                 paused = true; pauseReason = "battery";
                 return 3000;
@@ -1009,7 +1018,8 @@ public class FiService extends IFiService.Stub {
                 autoBackground = false;
                 setTimestats(true); fpsSince = System.nanoTime();
             } else {
-                src = pick.src; dst = pick.dst;
+                int[] mm = capMode(new int[]{pick.src, pick.dst}, effCap());
+                src = mm[0]; dst = mm[1];
                 baseSrc = src; baseDst = dst;
                 if (pick.delay > 0) {
                     // Fixed mode with a start delay: let the game finish
@@ -1202,20 +1212,28 @@ public class FiService extends IFiService.Stub {
         readBatteryLevel();
         boolean wantBatt = batteryLow() && cur.battDst > 0;
         boolean wantCharge = charging && cur.chargeDst > 0 && !wantBatt;
+        // Power modes go through capMode too: the profile / panel cap must
+        // not be bypassed by a charging or low-battery mode.
         if (wantBatt && !battLowered) {
             battLowered = true; chargeModeOn = false;
-            src = cur.battSrc; dst = cur.battDst; fiOn();
+            int[] mm = capMode(new int[]{cur.battSrc, cur.battDst}, effCap());
+            src = mm[0]; dst = mm[1]; fiOn();
         } else if (!wantBatt && battLowered) {
             battLowered = false;
-            src = baseSrc; dst = baseDst;
-            if (wantCharge) { chargeModeOn = true; src = cur.chargeSrc; dst = cur.chargeDst; }
+            int[] mm = capMode(new int[]{baseSrc, baseDst}, effCap());
+            src = mm[0]; dst = mm[1];
+            if (wantCharge) { chargeModeOn = true;
+                mm = capMode(new int[]{cur.chargeSrc, cur.chargeDst}, effCap());
+                src = mm[0]; dst = mm[1]; }
             fiOn();
         } else if (wantCharge && !chargeModeOn) {
             chargeModeOn = true;
-            src = cur.chargeSrc; dst = cur.chargeDst; fiOn();
+            int[] mm = capMode(new int[]{cur.chargeSrc, cur.chargeDst}, effCap());
+            src = mm[0]; dst = mm[1]; fiOn();
         } else if (!wantCharge && chargeModeOn) {
             chargeModeOn = false;
-            src = baseSrc; dst = baseDst; fiOn();
+            int[] mm = capMode(new int[]{baseSrc, baseDst}, effCap());
+            src = mm[0]; dst = mm[1]; fiOn();
         }
     }
 
