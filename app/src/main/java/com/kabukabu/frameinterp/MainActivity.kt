@@ -1188,6 +1188,7 @@ class MainActivity : Activity() {
             Triple("com.HoYoverse.hkrpgoversea", 60, 120),       // 崩壊：スターレイル (global)
             Triple("com.miHoYo.hkrpg", 60, 120),                 // 崩壊：スターレイル (CN)
             Triple("com.HoYoverse.Nap", 60, 120),                // ゼンゼロ
+            Triple("com.miHoYo.Nap", 60, 120),                   // ゼンゼロ (CN)
             Triple("com.bandainamcoent.idolmaster_gakuen", 60, 120), // 学園アイドルマスター
             Triple("com.elementagames.silverpalace.google", 60, 120), // 白銀の城
             Triple("com.kurogame.wutheringwaves.global", 60, 120), // 鳴潮
