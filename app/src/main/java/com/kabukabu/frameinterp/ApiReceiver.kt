@@ -34,6 +34,7 @@ import android.content.Intent
  */
 class ApiReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        Config.applyLang(context)
         val saved = Config.prefs(context).getString("apiToken", "") ?: ""
         if (saved.isEmpty() || intent.getStringExtra("token") != saved) return
         if (intent.action == "com.kabukabu.frameinterp.action.SWITCH_PROFILE") {

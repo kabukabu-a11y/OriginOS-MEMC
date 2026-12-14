@@ -273,8 +273,15 @@ class WatchService : Service() {
         val p = Config.prefs(this)
         when (i?.action) {
             ACTION_START -> { p.edit().putBoolean("manualStop", false).apply(); start() }
-            ACTION_BOOT -> if (p.getBoolean("autoStart", false) &&
-                !p.getBoolean("manualStop", false)) start() else stopIdle()
+            // Same condition as BootReceiver / Watchdog (auto-start OR it was
+            // running), or the watchdog restart is thrown away when only
+            // desiredRunning is set. Boot, unlock and quickboot can all
+            // arrive: do nothing when already running / connected.
+            ACTION_BOOT -> when {
+                running || service != null -> Unit
+                Watchdog.wanted(this) -> start()
+                else -> stopIdle()
+            }
             ACTION_STOP -> stop()
             ACTION_PUSH -> push(this)
             ACTION_RESET -> reset()

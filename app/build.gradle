@@ -9,8 +9,8 @@ android {
         applicationId 'com.kabukabu.frameinterp'
         minSdk 26
         targetSdk 34
-        versionCode 31
-        versionName "1.16.1"
+        versionCode 32
+        versionName "1.16.2"
     }
     buildFeatures { aidl true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
