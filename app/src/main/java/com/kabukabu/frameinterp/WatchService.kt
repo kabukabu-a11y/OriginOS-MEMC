@@ -346,6 +346,10 @@ class WatchService : Service() {
             handler.post {
                 if (!ok) {
                     running = false
+                    // libsu caches the main shell: a non-root one would make
+                    // every later Start fail until the app process restarts,
+                    // even after su is granted in Magisk/KernelSU.
+                    try { Shell.getCachedShell()?.close() } catch (_: Throwable) {}
                     // Clear desiredRunning too, or tick() retries startRoot()
                     // every 2s forever when su is denied.
                     Config.prefs(this@WatchService).edit()
@@ -579,7 +583,10 @@ class WatchService : Service() {
         val gpuT = o.optInt("gpuTemp", -1)
         val head = when {
             !p.getBoolean("showFps", true) || fps < 0 -> "FI"
-            o.optInt("pid") != 0 && o.optInt("fpsOut", -1) > fps -> "${fps}→${o.optInt("fpsOut")}fps"
+            // Only while interpolating: during auto measuring / no-interp
+            // the global count is other layers, not an output rate.
+            o.optInt("pid") != 0 && o.optInt("src") > 0 && o.optInt("fpsOut", -1) > fps ->
+                "${fps}→${o.optInt("fpsOut")}fps"
             o.optInt("pid") != 0 && o.optInt("src") > 0 -> "${fps}→${o.optInt("dst")}fps"
             else -> "${fps}fps"
         }

@@ -27,10 +27,21 @@ class AppSwitchService : AccessibilityService() {
         } catch (_: Exception) { false }
         if (!isActivity || pkg == foreground) return
         foreground = pkg
-        if (pkg != packageName) lastExternalForeground = pkg
+        // Skip the launcher and System UI: opening this app from the home
+        // screen would otherwise make the launcher the test-apply target.
+        if (pkg != packageName && pkg != "com.android.systemui" && pkg !in homePackages())
+            lastExternalForeground = pkg
         val s = WatchService.service ?: return
         Thread { try { s.setForeground(pkg) } catch (_: Exception) {} }.start()
     }
+
+    private var homePkgs: Set<String>? = null
+    private fun homePackages(): Set<String> = homePkgs ?: try {
+        val i = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_HOME)
+        @Suppress("DEPRECATION")
+        packageManager.queryIntentActivities(i, 0).map { it.activityInfo.packageName }.toSet()
+    } catch (_: Exception) { emptySet() }.also { homePkgs = it }
 
     override fun onInterrupt() {}
 

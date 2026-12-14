@@ -699,7 +699,7 @@ class MainActivity : Activity() {
                 val fps = o.optInt("fps", -1); val fpsOut = o.optInt("fpsOut", -1)
                 heroFps.text = when {
                     fps < 0 -> "-"
-                    o.optInt("pid") != 0 && fpsOut > fps -> "$fps→$fpsOut"
+                    o.optInt("pid") != 0 && o.optInt("src") > 0 && fpsOut > fps -> "$fps→$fpsOut"
                     else -> fps.toString()
                 }
                 heroFps.textSize = if (heroFps.text.length > 4) 22f else 30f
