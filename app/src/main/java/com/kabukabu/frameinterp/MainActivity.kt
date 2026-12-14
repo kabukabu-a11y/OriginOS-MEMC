@@ -1,5 +1,6 @@
 package com.kabukabu.frameinterp
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -33,6 +34,14 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var heroTitle: TextView
     private lateinit var metricsView: TextView
+    private lateinit var heroHz: TextView
+    private lateinit var heroFps: TextView
+    private lateinit var heroTemp: TextView
+    private var warnCard: LinearLayout? = null
+    private var warnDismissed = false
+    private var setupOverlay: FrameLayout? = null
+    private var navIndicator: View? = null
+    private var navLabels: List<TextView> = emptyList()
     private lateinit var toggleBtn: Button
     private lateinit var diagView: TextView
     private var adjustBtn: Button? = null
@@ -80,6 +89,12 @@ class MainActivity : Activity() {
             0xFF5F6368.toInt(), 0xFFC4C7C5.toInt(), 0xFFB3261E.toInt(), 0xFF1E7A34.toInt()
         )
     }
+    private fun blend(a: Int, b: Int, t: Float): Int {
+        fun ch(shift: Int) = (((a shr shift) and 0xFF) * (1 - t) + ((b shr shift) and 0xFF) * t).toInt()
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+    private val accent get() = blend(pal.primary, 0xFF00BFA5.toInt(), 0.35f)
+    private fun alpha(color: Int, a: Int) = (a shl 24) or (color and 0x00FFFFFF)
     private fun roundBg(color: Int, radiusDp: Int, stroke: Int = 0): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -159,10 +174,11 @@ class MainActivity : Activity() {
         entries = Config.load(this)
         if (WatchService.running) WatchService.send(this, "")
 
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(pal.bg)
         }
+        val root = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
         // Top app bar
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -174,12 +190,12 @@ class MainActivity : Activity() {
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }
             addView(badge("v$ver"))
         }
-        root.addView(bar)
+        content.addView(bar)
 
         val pages = List(4) {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(16))
+                setPadding(dp(16), dp(8), dp(16), dp(110))
                 visibility = View.GONE
             }
         }
@@ -188,30 +204,44 @@ class MainActivity : Activity() {
             pages.forEach { holder.addView(it) }
             addView(holder)
         }
-        root.addView(scroll, LinearLayout.LayoutParams(
+        content.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(content, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Bottom navigation (text only)
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(pal.card)
-            setPadding(dp(8), dp(8), dp(8), dp(12))
-        }
+        // Floating pill navigation (Shizuku-Next style glass bar): a
+        // translucent pill floating over the page with a sliding indicator.
         val tabLabels = listOf(
             tr("ホーム", "Home"), tr("アプリ", "Apps"),
             tr("表示", "Display"), tr("設定", "Settings")
         )
-        val tabViews = tabLabels.mapIndexed { i, label ->
+        val nav = FrameLayout(this).apply {
+            background = roundBg(alpha(blend(pal.card, pal.primary, 0.08f), 222), 32,
+                alpha(pal.outline, 140))
+            elevation = dp(8).toFloat()
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        val indicator = View(this).apply {
+            background = roundBg(blend(pal.primaryContainer, 0xFF00BFA5.toInt(), 0.18f), 24)
+        }
+        navIndicator = indicator
+        nav.addView(indicator, FrameLayout.LayoutParams(0, dp(48)))
+        val navRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        navLabels = tabLabels.mapIndexed { i, label ->
             TextView(this).apply {
                 text = label; textSize = 13f; gravity = Gravity.CENTER
-                setPadding(dp(4), dp(8), dp(4), dp(8))
                 setOnClickListener { selectTab(i, pages, nav) }
             }.also {
-                nav.addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { rightMargin = dp(4); leftMargin = dp(4) })
+                navRow.addView(it, LinearLayout.LayoutParams(0, dp(48), 1f))
             }
         }
-        root.addView(nav)
+        nav.addView(navRow, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(nav, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM).apply {
+            leftMargin = dp(20); rightMargin = dp(20); bottomMargin = dp(18)
+        })
 
         buildHome(pages[0])
         buildApps(pages[1])
@@ -220,28 +250,68 @@ class MainActivity : Activity() {
 
         setContentView(root)
         selectTab(0, pages, nav)
+        if (!prefs.getBoolean("setupDone", false)) showSetup(root)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
         if (prefs.getBoolean("autoStart", false) && !prefs.getBoolean("manualStop", false) && !WatchService.running) startService()
     }
 
-    private fun selectTab(i: Int, pages: List<LinearLayout>, nav: LinearLayout) {
+    private fun selectTab(i: Int, pages: List<LinearLayout>, nav: FrameLayout) {
         pages.forEachIndexed { j, p -> p.visibility = if (j == i) View.VISIBLE else View.GONE }
-        for (j in 0 until nav.childCount) {
-            val tv = nav.getChildAt(j) as TextView
+        navLabels.forEachIndexed { j, tv ->
             if (j == i) {
-                tv.background = roundBg(pal.primaryContainer, 24)
                 tv.setTextColor(pal.onPrimaryContainer)
                 tv.typeface = Typeface.DEFAULT_BOLD
             } else {
-                tv.background = null
                 tv.setTextColor(pal.textSub)
                 tv.typeface = Typeface.DEFAULT
+            }
+        }
+        val ind = navIndicator ?: return
+        nav.post {
+            val inner = nav.width - nav.paddingLeft - nav.paddingRight
+            if (inner <= 0) return@post
+            val tabW = inner / navLabels.size
+            val lp = ind.layoutParams as FrameLayout.LayoutParams
+            if (lp.width != tabW) { lp.width = tabW; ind.layoutParams = lp }
+            val target = (nav.paddingLeft + tabW * i).toFloat()
+            if (ind.translationX == 0f && i == 0) ind.translationX = target
+            else ValueAnimator.ofFloat(ind.translationX, target).apply {
+                duration = 320
+                interpolator = android.view.animation.OvershootInterpolator(0.6f)
+                addUpdateListener { ind.translationX = it.animatedValue as Float }
+                start()
             }
         }
     }
 
     private fun buildHome(page: LinearLayout) {
+        // Picasso stack warning (shown after the startup check fails)
+        warnCard = card().apply {
+            visibility = View.GONE
+            val head = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(TextView(this@MainActivity).apply {
+                text = tr("この端末では補間が効かない可能性", "Interpolation may not work on this device")
+                textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.danger)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            head.addView(TextView(this@MainActivity).apply {
+                text = "×"; textSize = 22f; setTextColor(pal.textSub)
+                setPadding(dp(12), 0, dp(4), 0)
+                setOnClickListener { warnDismissed = true; warnCard?.visibility = View.GONE }
+            })
+            addView(head)
+            addView(labelText(tr(
+                "Picasso系スタック（libpicasso / jlogic / FrameInterConfigList）が見つからなかった。fi値を書いても補間を処理する側がいないので、この端末では効かない可能性が高い。",
+                "No Picasso stack found (libpicasso / jlogic / FrameInterConfigList). The fi values can be written, but nothing processes them, so interpolation likely will not work on this device."), 14f, sub = true))
+            addView(outlinedButton(tr("今後表示しない（自動チェック停止）", "Don't show again (stop auto check)")) {
+                prefs.edit().putBoolean("picassoCheck", false).apply()
+                warnDismissed = true; warnCard?.visibility = View.GONE
+                WatchService.push(this@MainActivity)
+            })
+        }
+        page.addView(warnCard)
         val upd = prefs.getString("updateAvailable", "") ?: ""
         if (upd.isNotEmpty()) page.addView(card().apply {
             addView(sectionHeader(tr("新しいバージョン v$upd がある（GitHub）", "New version v$upd available (GitHub)")))
@@ -251,13 +321,38 @@ class MainActivity : Activity() {
                         ?: "https://github.com/kabukabu-a11y/OriginOS-MEMC/releases")))
             })
         })
-        // Hero status
+        // Hero status: big numbers beside the running state
         page.addView(card().apply {
+            val titleRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
             heroTitle = TextView(this@MainActivity).apply {
-                text = tr("停止中", "Stopped"); textSize = 20f
+                text = tr("停止中", "Stopped"); textSize = 24f
                 typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.text)
             }
-            addView(heroTitle)
+            titleRow.addView(heroTitle, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            fun bigNum(label: String): TextView {
+                val col = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(10), 0, dp(2), 0)
+                }
+                val v = TextView(this@MainActivity).apply {
+                    text = "-"; textSize = 30f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(accent); gravity = Gravity.CENTER
+                }
+                col.addView(v)
+                col.addView(TextView(this@MainActivity).apply {
+                    text = label; textSize = 11f; setTextColor(pal.textSub)
+                    gravity = Gravity.CENTER
+                })
+                titleRow.addView(col)
+                return v
+            }
+            heroHz = bigNum("Hz")
+            heroFps = bigNum("fps")
+            heroTemp = bigNum("℃")
+            addView(titleRow)
             statusView = TextView(this@MainActivity).apply {
                 textSize = 14f; setTextColor(pal.textSub); setPadding(0, dp(4), 0, 0)
             }
@@ -421,6 +516,12 @@ class MainActivity : Activity() {
             addView(switchRow("ecoRewrite", true,
                 tr("ecosystemのswitchStateを3に書き換える（補間が戻される端末向け）",
                     "Rewrite ecosystem switchState to 3 (for devices that reset interpolation)")))
+            addView(switchRow("hzAutoDetect", true,
+                tr("画面リフレッシュレートを自動判別（パネル最大Hzに合わせる）",
+                    "Auto-detect panel refresh rate (cap to panel max Hz)")))
+            addView(switchRow("picassoCheck", true,
+                tr("起動時にPicassoスタックを確認（対応可否チェック）",
+                    "Check Picasso stack at startup (compatibility check)")))
             addView(switchRow("rootMode", false,
                 tr("rootモード（Shizukuなしでsuで動かす）", "Root mode (run via su, no Shizuku)"), push = false))
             val profLabel = labelText("")
@@ -544,6 +645,9 @@ class MainActivity : Activity() {
             ))
             addView(labelText(tr("フレーム補間とFPS/温度読み取りの仕組みは SolCube（HerrKaizer）由来です。",
                 "Frame interpolation and FPS/temperature reading are based on SolCube by HerrKaizer."), 13f, sub = true))
+            addView(tonalButton(tr("セットアップをもう一度表示", "Show setup again")) {
+                (window.decorView as? ViewGroup)?.let { showSetup(it) }
+            })
             addView(outlinedButton("SolCube (GitHub)") {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/HerrKaizer/SolCube")))
             })
@@ -580,19 +684,30 @@ class MainActivity : Activity() {
                 else -> "Shizuku: " + tr("停止", "stopped")
             }
             statusView.text = sub
-            metricsView.text = if (o == null) "" else buildString {
-                append(o.optInt("hz")).append("Hz")
+            if (o != null) {
+                heroHz.text = o.optInt("hz").toString()
                 val fps = o.optInt("fps", -1); val fpsOut = o.optInt("fpsOut", -1)
-                if (fps >= 0) {
-                    append("  ")
-                    if (o.optInt("pid") != 0 && fpsOut > fps) append(fps).append("→").append(fpsOut)
-                    else append(fps)
-                    append("fps")
+                heroFps.text = when {
+                    fps < 0 -> "-"
+                    o.optInt("pid") != 0 && fpsOut > fps -> "$fps→$fpsOut"
+                    else -> fps.toString()
                 }
-                append("  ").append(o.optInt("battery") / 10.0).append("℃")
-                append("  ").append(o.optInt("battLevel")).append("%")
+                heroFps.textSize = if (heroFps.text.length > 4) 22f else 30f
+                heroTemp.text = (o.optInt("battery") / 10).toString()
+            }
+            metricsView.text = if (o == null) "" else buildString {
+                val game = o.optString("game")
+                if (o.optInt("pid") != 0 && game.isNotEmpty()) {
+                    append(entries.firstOrNull { it.pkg == game }?.label ?: game)
+                    append("  ").append(o.optInt("src")).append("→").append(o.optInt("dst"))
+                    append("  ")
+                }
+                append(tr("電池 ", "Battery ")).append(o.optInt("battLevel")).append("%")
                 if (o.optBoolean("charging")) append(tr("（充電中）", " (charging)"))
             }
+            warnCard?.visibility = if (!warnDismissed && o != null &&
+                o.optBoolean("picassoChecked") && !o.optBoolean("picassoOk") &&
+                prefs.getBoolean("picassoCheck", true)) View.VISIBLE else View.GONE
             handler.postDelayed(this, 1000)
         }
     }
@@ -693,6 +808,12 @@ class MainActivity : Activity() {
         if (!o.optBoolean("hasFiKey", true)) sb.append("\n").append(tr(
             "gamecube_frame_interpolationキーがまだない（GameCubeの補間を一度使うと作られる）",
             "No gamecube_frame_interpolation key yet (created after using GameCube interpolation once)"))
+        val ph = o.optInt("panelHz")
+        if (ph > 0) sb.append("\n").append(tr("パネル最大Hz: ", "Panel max Hz: ")).append(ph)
+            .append(if (o.optBoolean("hzAutoDetect", true)) tr("（自動判別オン）", " (auto-detect on)")
+                    else tr("（自動判別オフ）", " (auto-detect off)"))
+        if (o.optBoolean("picassoChecked")) sb.append("\nPicasso: ")
+            .append(if (o.optBoolean("picassoOk")) tr("あり", "present") else tr("なし", "missing"))
         val eco = o.optInt("ecoState", -999)
         if (eco > -999) sb.append("\n").append(tr("ecosystem switchState: ", "Ecosystem switchState: "))
             .append(eco).append(" (").append(o.optString("ecoNs")).append(")")
@@ -959,21 +1080,210 @@ class MainActivity : Activity() {
         }.start()
     }
 
+
+    // ---- setup wizard (Shizuku-Next style: welcome -> method -> recommended) ----
+    private fun showSetup(parent: ViewGroup) {
+        setupOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        var page = 0
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(pal.bg); isClickable = true; elevation = dp(16).toFloat()
+        }
+        setupOverlay = overlay
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(24), dp(20), dp(20))
+        }
+        val stepLabel = TextView(this).apply {
+            textSize = 13f; setTextColor(pal.textSub); typeface = Typeface.DEFAULT_BOLD
+        }
+        val dots = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        val dotViews = (0 until 3).map {
+            View(this).apply {
+                background = roundBg(pal.outline, 4)
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                    leftMargin = dp(4); rightMargin = dp(4)
+                }
+            }.also { dots.addView(it) }
+        }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { addView(body) }
+        fun finish() {
+            prefs.edit().putBoolean("setupDone", true).apply()
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+            setupOverlay = null
+        }
+        val nextBtn = filledButton("") {}
+        val skipBtn = outlinedButton(tr("スキップ", "Skip")) { finish() }
+        fun bigTitle(t: String) = TextView(this).apply {
+            text = t; textSize = 26f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text); setPadding(0, dp(12), 0, dp(8))
+        }
+        fun bodyText(t: String) = TextView(this).apply {
+            text = t; textSize = 15f; setTextColor(pal.textSub); setPadding(0, 0, 0, dp(12))
+        }
+        fun methodCard(title: String, desc: String, selected: Boolean, click: () -> Unit) =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundBg(if (selected) pal.primaryContainer else pal.card, 20,
+                    if (selected) accent else pal.outline)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) }
+                isClickable = true
+                addView(TextView(this@MainActivity).apply {
+                    text = title; textSize = 17f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(if (selected) pal.onPrimaryContainer else pal.text)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = desc; textSize = 14f
+                    setTextColor(if (selected) pal.onPrimaryContainer else pal.textSub)
+                    setPadding(0, dp(4), 0, 0)
+                })
+                setOnClickListener { click() }
+            }
+        fun renderPage() {
+            body.removeAllViews()
+            stepLabel.text = tr("セットアップ ", "Setup ") + "${page + 1} / 3"
+            dotViews.forEachIndexed { i, d ->
+                d.background = roundBg(if (i == page) accent else pal.outline, 4)
+                val lp = d.layoutParams as LinearLayout.LayoutParams
+                lp.width = if (i == page) dp(22) else dp(8); d.layoutParams = lp
+            }
+            nextBtn.text = when (page) {
+                0 -> tr("はじめる", "Get started")
+                1 -> tr("次へ", "Next")
+                else -> tr("完了", "Done")
+            }
+            when (page) {
+                0 -> {
+                    body.addView(bigTitle("OriginOS-MEMC"))
+                    body.addView(bodyText(tr(
+                        "vivo / iQOOのフレーム補間（MEMC）を、選んだアプリで有効化するアプリ。rootなしでShizuku経由、またはrootで動く。",
+                        "Turns on vivo / iQOO frame interpolation (MEMC) for the apps you choose. Runs via Shizuku without root, or with root.")))
+                    body.addView(bodyText(tr(
+                        "対応端末かどうかは起動時に自動チェックする。Picasso系スタックがない端末では効かない。",
+                        "Compatibility is checked automatically at startup. Devices without the Picasso stack cannot use it.")))
+                }
+                1 -> {
+                    body.addView(bigTitle(tr("権限の与え方を選ぶ", "Choose how to grant access")))
+                    val root = prefs.getBoolean("rootMode", false)
+                    body.addView(methodCard("Shizuku",
+                        tr("rootなし。Shizukuを起動して許可するだけ。再起動後はShizukuの再起動が必要。",
+                            "No root. Just start Shizuku and grant permission. Shizuku must be restarted after a reboot."),
+                        !root) { prefs.edit().putBoolean("rootMode", false).apply(); renderPage() })
+                    body.addView(methodCard("root",
+                        tr("suで動かす。Shizuku不要で、再起動後もそのまま復帰できる。",
+                            "Runs via su. No Shizuku needed, and it recovers by itself after a reboot."),
+                        root) { prefs.edit().putBoolean("rootMode", true).apply(); renderPage() })
+                    body.addView(filledButton(
+                        if (root) tr("root権限を与える（開始）", "Grant root access (start)")
+                        else tr("Shizuku権限を与える", "Grant Shizuku permission")) {
+                        if (root) startService()
+                        else if (!Shizuku.pingBinder())
+                            toast(tr("Shizukuが起動してない。先にShizukuを起動してね",
+                                "Shizuku is not running. Start Shizuku first"))
+                        else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)
+                            Shizuku.requestPermission(1)
+                        else toast(tr("許可済み", "Already granted"))
+                    })
+                }
+                else -> {
+                    body.addView(bigTitle(tr("おすすめ設定", "Recommended settings")))
+                    body.addView(bodyText(tr(
+                        "Shizuku権限で適用できるおすすめ設定。あとから設定タブでいつでも変えられる。",
+                        "Recommended settings applied with Shizuku permission. You can change them any time in the Settings tab.")))
+                    body.addView(card().apply {
+                        addView(switchRow("autoStart", false,
+                            tr("自動開始（起動時・アプリを開いた時）", "Start automatically (boot / app open)")))
+                        addView(switchRow("hzAutoDetect", true,
+                            tr("画面リフレッシュレートを自動判別（パネル最大Hzに合わせる）",
+                                "Auto-detect panel refresh rate (cap to panel max Hz)")))
+                        addView(switchRow("ecoRewrite", true,
+                            tr("ecosystemのswitchStateを3に書き換える（補間が戻される端末向け）",
+                                "Rewrite ecosystem switchState to 3 (for devices that reset interpolation)")))
+                        addView(switchRow("island", true,
+                            tr("ピル表示（補間の開始時に一瞬表示）", "Pill when interpolation starts"), push = false))
+                    })
+                    body.addView(tonalButton(tr("バックグラウンド自動動作をオン（Shizuku）", "Allow background run (Shizuku)")) { enableBackground() })
+                    body.addView(tonalButton(tr("前面アプリ検出をオン（ユーザー補助・Shizuku）", "Turn on app detection (accessibility, Shizuku)")) { enableAccessibility() })
+                    body.addView(tonalButton(tr("自動起動の設定を開く", "Open auto-start settings")) { openAutostart() })
+                    body.addView(outlinedButton(tr("おすすめ設定と一覧（GitHub）", "Recommended settings list (GitHub)")) {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                            "https://github.com/kabukabu-a11y/OriginOS-MEMC#recommended-settings")))
+                    })
+                }
+            }
+        }
+        nextBtn.setOnClickListener {
+            if (page < 2) { page++; renderPage() } else finish()
+        }
+        col.addView(stepLabel)
+        col.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        col.addView(dots)
+        col.addView(nextBtn)
+        col.addView(skipBtn)
+        overlay.addView(col, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        parent.addView(overlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        renderPage()
+    }
+
+    // ---- tappable row dialog (new UI components) ----
+    private fun rowDialog(title: String, rows: List<Pair<String, String>>,
+                          onPick: (Int) -> Unit) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(title)
+            .setView(ScrollView(this).apply { addView(box) }).create()
+        rows.forEachIndexed { i, (label, value) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = roundBg(pal.cardAlt, 16)
+                setPadding(dp(14), dp(12), dp(10), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+                isClickable = true
+                addView(TextView(this@MainActivity).apply {
+                    text = label; textSize = 15f; setTextColor(pal.text)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (value.isNotEmpty()) addView(badge(value))
+                addView(TextView(this@MainActivity).apply {
+                    text = "›"; textSize = 20f; setTextColor(pal.textSub)
+                    setPadding(dp(6), 0, dp(2), 0)
+                })
+                setOnClickListener { dialog.dismiss(); onPick(i) }
+            }
+            box.addView(row)
+        }
+        dialog.show()
+    }
+
     private fun pickDetail(e: Entry) {
-        val items = arrayOf(
-            tr("Hz固定: ", "Hz lock: ") + (if (e.hz > 0) "${e.hz}" else tr("なし", "none")),
-            tr("超解像: ", "Super resolution: ") + when (e.sr) { 1 -> "ON"; 0 -> "OFF"; else -> tr("全体設定に従う", "follow global") },
-            tr("高温停止: ", "Thermal stop: ") + (if (e.hot > 0) "${e.hot / 10}℃" else tr("全体設定に従う", "follow global")),
-            tr("自動モード計測開始まで: ", "Auto measure delay: ") +
+        val rows = listOf(
+            tr("Hz固定", "Hz lock") to (if (e.hz > 0) "${e.hz}Hz" else tr("なし", "none")),
+            tr("超解像", "Super resolution") to when (e.sr) {
+                1 -> "ON"; 0 -> "OFF"; else -> tr("全体設定に従う", "follow global") },
+            tr("高温停止", "Thermal stop") to
+                (if (e.hot > 0) "${e.hot / 10}℃" else tr("全体設定に従う", "follow global")),
+            tr("自動モード計測開始まで", "Auto measure delay") to
                 (if (e.autoDelay > 0) tr("${e.autoDelay}秒", "${e.autoDelay}s") else tr("なし", "none")),
-            tr("起動後ディレイ（固定モード）: ", "Start delay (fixed mode): ") +
+            tr("起動後ディレイ（固定モード）", "Start delay (fixed mode)") to
                 (if (e.delay > 0) tr("${e.delay}秒", "${e.delay}s") else tr("なし", "none")),
-            tr("電池残量少のとき: ", "On low battery: ") +
+            tr("電池残量少のとき", "On low battery") to
                 (if (e.battDst > 0) "${e.battSrc}→${e.battDst}" else tr("停止（全体設定）", "stop (global)")),
-            tr("充電中のモード: ", "Mode while charging: ") +
+            tr("充電中のモード", "Mode while charging") to
                 (if (e.chargeDst > 0) "${e.chargeSrc}→${e.chargeDst}" else tr("通常モード", "normal mode"))
         )
-        AlertDialog.Builder(this).setTitle(e.label).setItems(items) { _, i ->
+        rowDialog(e.label, rows) { i ->
             when (i) {
                 0 -> choose(listOf(0, 60, 90, 120, 144, 165, 185), { if (it == 0) tr("なし", "none") else "$it Hz" }) { e.hz = it; changed() }
                 1 -> choose(listOf(-1, 1, 0), { when (it) { 1 -> "ON"; 0 -> "OFF"; else -> tr("全体設定に従う", "follow global") } }) { e.sr = it; changed() }
@@ -989,11 +1299,11 @@ class MainActivity : Activity() {
                     { if (it.second == 0) tr("通常モード", "normal mode") else "${it.first}→${it.second}" }) {
                     e.chargeSrc = it.first; e.chargeDst = it.second; changed() }
             }
-        }.show()
+        }
     }
 
     private fun <T> choose(opts: List<T>, label: (T) -> String, done: (T) -> Unit) {
-        AlertDialog.Builder(this).setItems(opts.map(label).toTypedArray()) { _, i -> done(opts[i]) }.show()
+        rowDialog(tr("選択", "Choose"), opts.map { label(it) to "" }) { done(opts[it]) }
     }
 
     private fun openAutostart() {
@@ -1010,17 +1320,15 @@ class MainActivity : Activity() {
     }
 
     private fun pickMode(e: Entry) {
-        val labels = modes.map {
-            when (it.first) {
+        val rows = modes.map {
+            val label = when (it.first) {
                 -1 -> tr("自動（実際のFPSから選ぶ）", "Auto (pick from measured FPS)")
                 0 -> tr("補間なし（Hz固定のみ）", "No interpolation (Hz lock only)")
                 else -> "${it.first} → ${it.second} fps"
             }
-        }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(e.label)
-            .setItems(labels) { _, i -> e.src = modes[i].first; e.dst = modes[i].second; changed() }
-            .show()
+            label to if (it.first == e.src && it.second == e.dst) "✓" else ""
+        }
+        rowDialog(e.label, rows) { i -> e.src = modes[i].first; e.dst = modes[i].second; changed() }
     }
 
     private fun pickApp() {

@@ -53,6 +53,18 @@ Token authentication is used instead of a permission because Tasker/MacroDroid c
 - "Lock refresh rate during interpolation" is off by default, because it has been reported to break interpolation on some games. It only pins the panel Hz; interpolation itself works without it.
 - It is not completely stable. If it does not work, rebooting the device or reinstalling the app may help, but that is only a possibility, not a guarantee.
 
+## Recommended settings
+
+Applied from the setup screen (or the Settings tab) with Shizuku permission:
+
+- Auto-start (boot / app open) ON, plus allow auto-start and background run for OriginOS-MEMC in the system settings
+- Panel refresh-rate auto-detection ON (default): mode output and Hz lock are capped at the panel's real maximum Hz
+- Ecosystem switchState rewrite ON (default): needed on devices where GameCube resets interpolation
+- Accessibility app detection ON for instant foreground detection (falls back to dumpsys)
+- Pill indicator ON
+- Remove/stop vivo HiHz and do not run SolCube's Frame interpolation at the same time (they conflict)
+- Compatibility is checked at startup: devices without the Picasso stack (libpicasso / jlogic / FrameInterConfigList) cannot use interpolation
+
 ## Credits
 
 - The frame interpolation mechanism and the FPS/temperature reading code are based on [SolCube](https://github.com/HerrKaizer/SolCube) by HerrKaizer.
@@ -112,6 +124,18 @@ Tasker/MacroDroidはカスタム権限を宣言できないため、権限では
 - 一部のゲームで144フレーム補間モード（48→144）が動かない場合があります。48fpsの3倍補間は処理的に難しい可能性があります。その場合は60→120など別のモードを試してください。
 - 「補間中はリフレッシュレートも固定」は初期状態でオフです。一部のゲームで補間が効かなくなる指摘があるためです。この設定は画面Hzを固定するだけで、オフでも補間自体は動きます。
 - 完全に安定して動作するわけではありません。効かない場合は端末の再起動やアプリの入れ直しで動く可能性はありますが、あくまで可能性です。
+
+## おすすめ設定
+
+セットアップ画面（または設定タブ）からShizuku権限で適用できる設定の一覧：
+
+- 自動開始（起動時・アプリを開いた時）オン＋システム設定でOriginOS-MEMCの自動起動・バックグラウンド自動動作を許可
+- 画面リフレッシュレート自動判別オン（デフォルト）：補間出力とHz固定をパネル最大Hzに合わせる
+- ecosystem switchState書き換えオン（デフォルト）：補間が戻される端末で必要
+- ユーザー補助の前面アプリ検出オン（即時検知。オフでもdumpsysで動作）
+- ピル表示オン
+- vivo HiHzは削除/停止、SolCubeの補間と同時使用不可（競合）
+- 起動時に対応可否を自動チェック：Picasso系スタック（libpicasso / jlogic / FrameInterConfigList）がない端末では効かない
 
 ## クレジット
 

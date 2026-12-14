@@ -138,6 +138,9 @@ object Config {
             .put("dstCap", cap)
             .put("hotGuard", p.getInt("hotGuard", 0))
             .put("ecoRewrite", p.getBoolean("ecoRewrite", true))
+            .put("hzAutoDetect", p.getBoolean("hzAutoDetect", true))
+            .put("panelHz", panelHz(c))
+            .put("picassoCheck", p.getBoolean("picassoCheck", true))
             .toString()
     }
 
@@ -187,6 +190,16 @@ object Config {
         if (keepSessionSeen != null) ed.putString("lastSessionSeen", keepSessionSeen)
         ed.apply(); true
     } catch (_: Exception) { false }
+
+    /** Panel maximum refresh rate from the display modes (vivo HiHz style
+     *  auto-detection). 0 when it cannot be read. */
+    fun panelHz(c: Context): Int = try {
+        val dm = c.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val d = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val modes = d?.supportedModes
+        if (modes.isNullOrEmpty()) 0
+        else Math.round(modes.maxOf { it.refreshRate })
+    } catch (_: Exception) { 0 }
 
     fun modeLabel(src: Int, dst: Int) = when {
         src < 0 -> tr("自動", "Auto")

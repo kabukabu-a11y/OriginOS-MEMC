@@ -25,3 +25,5 @@
 - オーバーレイFPS実測表示（v1.14.0で実装）：FiServiceがtimestats全体フレーム数から出力FPS（fpsOut）を算出し、オーバーレイとホームのメトリクスに「入力→出力」実測表示。測れない場合は従来の目標値表示にフォールバック。
 - 自動起動リスト対策（v1.14.0）：BootReceiverがQUICKBOOT_POWERONも受けるよう修正、自動起動設定の候補にcom.iqoo.secure AddWhiteListActivity追加。リスト表示自体は実機確認待ち。
 - v1.14.0実機確認待ち: 4タブUI・Dynamic Color・ダーク/ライト、オーバーレイ実測FPS（出力値がパネル表示と合うか）、自動起動リスト表示。
+- v1.15.0: 下バー浮遊ピル型ガラスナビ（Shizuku-Next参考、色はティール寄りに変更）、セットアップ画面（ようこそ→Shizuku/root選択＋権限→おすすめ設定、GitHub README #recommended-settings へリンク、設定から再表示可）、ホーム稼働中の大数値表示（Hz/fps/温度）、Hz自動判別（デフォルトオン、パネル最大Hzで出力・Hz固定を上限）、起動時Picassoチェック（libpicasso/jlogic/FrameInterConfigList、不在なら警告カード＋今後表示しない（自動チェック停止）＋×）、アプリ詳細/モード選択/選択ダイアログを新UIカード行に統一。
+- v1.15.0実機確認待ち: 浮遊ピルナビの見た目・スライド、セットアップ3画面と権限付与、おすすめ設定適用、ホーム大数値、Hz自動判別（165Hz端末で55→165、120Hz端末で上限120になるか）、Picasso警告（S50 Pro Miniで出るか・iQOOで出ないか・今後表示しないで止まるか）、詳細ダイアログの行タップ。

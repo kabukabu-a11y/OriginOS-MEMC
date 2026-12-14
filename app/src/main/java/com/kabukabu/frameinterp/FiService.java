@@ -101,6 +101,14 @@ public class FiService extends IFiService.Stub {
     // Mini) GameCube resets gamecube_frame_interpolation to 0:-1:0:0:0
     // unless the game's ecosystem switchState is 3.
     private volatile boolean ecoRewrite = true;
+    // Panel refresh-rate auto-detection (vivo HiHz style): cap mode output
+    // and Hz votes at the panel's real maximum. Default on.
+    private volatile boolean hzAutoDetect = true;
+    private volatile int panelHz = 0;
+    // Picasso stack presence (libpicasso / jlogic service / gamecube
+    // config). Without it fi values are written but nothing consumes them.
+    private volatile boolean picassoCheck = true;
+    private volatile boolean picassoChecked = false, picassoOk = false;
     private volatile int ecoState = -999; // switchState of current pkg, -999 = unknown
     private volatile String ecoCheckedFor = "";
     private volatile String ecoNs = "";
@@ -147,6 +155,10 @@ public class FiService extends IFiService.Stub {
             String oldKey = cur == null ? null : cur.key();
             boolean globalsChanged = newHzLock != hzLock || newSr != srOn || newEco != ecoRewrite;
             ecoRewrite = newEco;
+            hzAutoDetect = o.optBoolean("hzAutoDetect", true);
+            panelHz = o.optInt("panelHz", 0);
+            picassoCheck = o.optBoolean("picassoCheck", true);
+            if (picassoCheck && !picassoChecked) checkPicasso();
             games = g;
             hzLock = newHzLock;
             srOn = newSr;
@@ -172,6 +184,26 @@ public class FiService extends IFiService.Stub {
             configError = e.getClass().getSimpleName() + ": " + e.getMessage();
         }
       }
+    }
+
+    private int effCap() {
+        int cap = dstCap;
+        if (hzAutoDetect && panelHz > 0) cap = cap > 0 ? Math.min(cap, panelHz) : panelHz;
+        return cap;
+    }
+    private void voteHz(int fps) {
+        if (hzAutoDetect && panelHz > 0 && fps > panelHz) fps = panelHz;
+        Rms.vote(fps);
+    }
+    private void checkPicasso() {
+        picassoChecked = true;
+        String out = exec("sh", "-c",
+            "ls /vendor/lib64 2>/dev/null | grep -i picasso; " +
+            "service list 2>/dev/null | grep -i jlogic; " +
+            "ls /system/etc/gamecube/ 2>/dev/null");
+        String low = out == null ? "" : out.toLowerCase();
+        picassoOk = low.contains("picasso") || low.contains("jlogic")
+                || low.contains("frameinterconfiglist");
     }
 
     private void checkCompat() {
@@ -237,7 +269,7 @@ public class FiService extends IFiService.Stub {
             boolean locked = hzOnce >= 0 ? hzOnce == 1 : (hzLock || hz > 0);
             hzOnce = locked ? 0 : 1;
             if (pid != 0 && !paused && !screenOff) {
-                if (hzOnce == 1) Rms.vote(hz > 0 ? hz : (dst > 0 ? dst : 120)); else Rms.release();
+                if (hzOnce == 1) voteHz(hz > 0 ? hz : (dst > 0 ? dst : 120)); else Rms.release();
             }
         }
     }
@@ -352,6 +384,8 @@ public class FiService extends IFiService.Stub {
             o.put("srOnce", srOnce); o.put("hzOnce", hzOnce);
             if (ecoState == -999 && !pkg.isEmpty() && !pkg.equals(ecoCheckedFor)) refreshEcoState();
             o.put("ecoState", ecoState); o.put("ecoNs", ecoNs);
+            o.put("panelHz", panelHz); o.put("hzAutoDetect", hzAutoDetect);
+            o.put("picassoChecked", picassoChecked); o.put("picassoOk", picassoOk);
             o.put("autoMem", autoMemResult);
             o.put("pending", pendingUntil > System.currentTimeMillis());
             o.put("session", sessionJson());
@@ -713,7 +747,7 @@ public class FiService extends IFiService.Stub {
             put("global", "gpu_memc_frame_rate", gpuValue());
         }
         boolean lockHz = hzOnce >= 0 ? hzOnce == 1 : (hzLock || hz > 0);
-        if (lockHz) Rms.vote(hz > 0 ? hz : dst); else if (hzOnce == 0) Rms.release();
+        if (lockHz) voteHz(hz > 0 ? hz : dst); else if (hzOnce == 0) Rms.release();
         if (srFor()) { put("system", "vivo_sr_status", "2"); put("global", "vsr_value_from_gamecube", "1"); }
     }
     private void fiOff() {
@@ -938,7 +972,7 @@ public class FiService extends IFiService.Stub {
                 pick = g; pickPid = pp; break;
             }
             if (pick == null) {
-                if (manualHz > 0) Rms.vote(manualHz); else Rms.release();
+                if (manualHz > 0) voteHz(manualHz); else Rms.release();
                 if (!measure) setTimestats(false);
                 return fgHint.isEmpty() ? 3000 : 1000;
             }
@@ -957,7 +991,7 @@ public class FiService extends IFiService.Stub {
                 // Remembered auto result: start right away with last time's
                 // mode and re-measure in the background; only switch if the
                 // new measurement is clearly different.
-                int[] mm = capMode(new int[]{pick.autoSrc, pick.autoDst}, dstCap);
+                int[] mm = capMode(new int[]{pick.autoSrc, pick.autoDst}, effCap());
                 src = mm[0]; dst = mm[1];
                 baseSrc = src; baseDst = dst;
                 autoSince = System.currentTimeMillis(); lastFps = -1;
@@ -1049,7 +1083,7 @@ public class FiService extends IFiService.Stub {
                 // Remember the uncapped result so a profile cap does not
                 // carry over into other profiles; apply the cap afterwards.
                 String memResult = pkg + "|" + m[0] + "|" + m[1];
-                m = capMode(m, dstCap);
+                m = capMode(m, effCap());
                 autoSince = 0;
                 if (!measure && !sessionFps) setTimestats(false);
                 autoMemResult = memResult;
@@ -1188,7 +1222,7 @@ public class FiService extends IFiService.Stub {
     /** Resume after a hot/battery pause; auto games re-measure if needed. */
     private void resumeAfterPause() {
         if (cur != null && cur.auto() && src == 0 && cur.autoDst > 0) {
-            int[] mm = capMode(new int[]{cur.autoSrc, cur.autoDst}, dstCap);
+            int[] mm = capMode(new int[]{cur.autoSrc, cur.autoDst}, effCap());
             src = mm[0]; dst = mm[1]; baseSrc = src; baseDst = dst;
             battLowered = false; chargeModeOn = false;
             applyPowerMode();
