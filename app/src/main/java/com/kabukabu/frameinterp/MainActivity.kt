@@ -1600,6 +1600,7 @@ class MainActivity : Activity() {
             requestBatteryExemption()
         }
         row(tr("最近のタスクでロック", "Lock in recent tasks"), "chkTaskLock", null)
+        row(tr("加速白名单（スピードアップ白名单）に追加", "Add to speedup whitelist"), "chkSpeedupWhitelist") { openWhitelist() }
         fun refreshBatt() {
             val ok = batteryExempt()
             battCb.isChecked = ok
@@ -1609,8 +1610,8 @@ class MainActivity : Activity() {
         refreshBatt()
         checklistRefresh.add { refreshBatt() }
         box.addView(labelText(tr(
-            "自動起動・関連起動・高耗電はvivo側のスイッチで、アプリからは状態を読めない。設定を開いてONにしたらチェックしてね。タスクロックは最近のアプリ画面でこのアプリを長押し→ロック。",
-            "Auto-start, linked start and high power use are vivo switches whose state the app cannot read. Open the setting, turn them on, then tick them. For task lock, long-press this app in Recents and lock it."), 13f, sub = true))
+            "自動起動・関連起動・高耗電はvivo側のスイッチで、アプリからは状態を読めない。設定を開いてONにしたらチェックしてね。タスクロックは最近のアプリ画面でこのアプリを長押し→ロック。自動起動リストに出ない場合は、設定で「自動起動」「関連起動」を検索し、i管家の加速白名单も確認してね。",
+            "Auto-start, linked start and high power use are vivo switches whose state the app cannot read. Open the setting, turn them on, then tick them. For task lock, long-press this app in Recents and lock it. If this app does not appear in the auto-start list, search Settings for auto-start / linked start, and check the speedup whitelist in i Manager."), 13f, sub = true))
         return box
     }
 
@@ -1638,7 +1639,20 @@ class MainActivity : Activity() {
             Intent().setComponent(ComponentName("com.iqoo.secure",
                 "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager")),
             Intent().setComponent(ComponentName("com.iqoo.secure",
-                "com.iqoo.secure.safeguard.PurviewTabActivity"))
+                "com.iqoo.secure.safeguard.PurviewTabActivity")),
+            Intent().setComponent(ComponentName("com.vivo.permissionmanager",
+                "com.vivo.permissionmanager.activity.PurviewTabActivity")),
+            Intent().setComponent(ComponentName("com.iqoo.secure",
+                "com.iqoo.secure.ui.phoneoptimize.BgStartUpManagerActivity"))
+        ))
+    }
+
+    private fun openWhitelist() {
+        openScreen(listOf(
+            Intent().setComponent(ComponentName("com.iqoo.secure",
+                "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+            Intent().setComponent(ComponentName("com.vivo.permissionmanager",
+                "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"))
         ))
     }
 

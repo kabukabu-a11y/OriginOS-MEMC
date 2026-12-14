@@ -18,7 +18,8 @@ class BootReceiver : BroadcastReceiver() {
                 return
             }
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_USER_UNLOCKED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_USER_PRESENT,
+            Intent.ACTION_TIME_CHANGED,
             "android.intent.action.QUICKBOOT_POWERON" -> Unit
             else -> return
         }

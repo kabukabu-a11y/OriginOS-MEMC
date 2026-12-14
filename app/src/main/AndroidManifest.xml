@@ -8,6 +8,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <!-- D12: declarations OEM auto-start / background lists key on.
+         No documented vivo-specific meta-data exists; these are the
+         standard signals (boot receiver below, FGS, wake lock, exact
+         alarm for the watchdog) plus queries for vivo's managers. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -17,6 +23,7 @@
         <package android:name="com.iqoo.secure" />
         <package android:name="com.vivo.abe" />
         <package android:name="com.iqoo.powersaving" />
+        <package android:name="com.vivo.pem" />
     </queries>
     <application
         android:label="OriginOS-MEMC"
@@ -52,6 +59,8 @@
                 <action android:name="android.intent.action.USER_UNLOCKED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.USER_PRESENT" />
+                <action android:name="android.intent.action.TIME_SET" />
             </intent-filter>
         </receiver>
             <receiver android:name=".WatchdogReceiver" android:exported="false" />
