@@ -1190,9 +1190,6 @@ class MainActivity : Activity() {
             // already-built tabs (currentTab is restored in onCreate).
             recreate()
         }
-        setupBack = {
-            if (page > 0) { page--; renderPage() } else finish()
-        }
         val nextBtn = filledButton("") {}
         val skipBtn = outlinedButton(tr("スキップ", "Skip")) { finish() }
         fun bigTitle(t: String) = TextView(this).apply {
@@ -1295,6 +1292,9 @@ class MainActivity : Activity() {
                     })
                 }
             }
+        }
+        setupBack = {
+            if (page > 0) { page--; renderPage() } else finish()
         }
         nextBtn.setOnClickListener {
             if (page < 2) { page++; renderPage() } else finish()
