@@ -21,6 +21,7 @@ public class FiService extends IFiService.Stub {
 
     static final class Game {
         final String pkg; final int src, dst, hz, sr, hot, autoDelay;
+        boolean hzAvoid;
         final int delay, battSrc, battDst, chargeSrc, chargeDst, autoSrc, autoDst;
         Game(String p, int s, int d, int h, int sr, int hot, int autoDelay,
              int delay, int battSrc, int battDst, int chargeSrc, int chargeDst,
@@ -125,6 +126,22 @@ public class FiService extends IFiService.Stub {
     private final java.util.List<long[]> series = new ArrayList<>();
     private volatile long lastSeriesAt = 0;
     private final java.util.List<Integer> autoSamples = new ArrayList<>();
+    // v1.17.0 diagnostics: overwrite history, official list, ineffectiveness, Hz auto-avoid
+    private final java.util.ArrayDeque<String> overwriteHistory = new java.util.ArrayDeque<>();
+    private volatile String lastOverwriteKey = "";
+    private volatile long lastOverwriteAt = 0;
+    private volatile boolean observerOn = false;
+    private android.os.HandlerThread observerThread;
+    private final Set<String> officialPkgs = new HashSet<>();
+    private volatile boolean officialLoaded = false;
+    private volatile String officialRaw = "";
+    private volatile int ineffectiveSamples = 0;
+    private volatile boolean maybeIneffective = false;
+    private volatile String hzAvoidedPkg = "";
+    private volatile int hzBaselineOut = -1;
+    private volatile long hzCheckUntil = 0;
+    private volatile int hzDropSamples = 0;
+    private volatile int prevFpsOut = -1;
 
     public FiService() {}
     public FiService(Context ctx) { this.ctx = ctx; }
@@ -148,6 +165,7 @@ public class FiService extends IFiService.Stub {
                         e.optInt("delay", 0), e.optInt("battSrc", 0), e.optInt("battDst", 0),
                         e.optInt("chargeSrc", 0), e.optInt("chargeDst", 0),
                         e.optInt("autoSrc", 0), e.optInt("autoDst", 0)));
+                g.get(g.size()-1).hzAvoid = e.optBoolean("hzAvoid", false);
             }
             boolean newHzLock = o.optBoolean("hzLock", false);
             boolean newSr = o.optBoolean("sr", false);
@@ -160,6 +178,8 @@ public class FiService extends IFiService.Stub {
             panelHz = o.optInt("panelHz", 0);
             picassoCheck = o.optBoolean("picassoCheck", true);
             if (picassoCheck && !picassoChecked) checkPicasso();
+            if (!officialLoaded) loadOfficialList();
+            startObservers();
             games = g;
             hzLock = newHzLock;
             srOn = newSr;
@@ -277,7 +297,7 @@ public class FiService extends IFiService.Stub {
             boolean locked = hzOnce >= 0 ? hzOnce == 1 : (hzLock || hz > 0);
             hzOnce = locked ? 0 : 1;
             if (pid != 0 && !paused && !screenOff) {
-                if (hzOnce == 1) voteHz(hz > 0 ? hz : (dst > 0 ? dst : 120)); else Rms.release();
+                if (hzOnce == 1) { hzBaselineOut = lastFpsOut; hzCheckUntil = System.currentTimeMillis() + 20000; hzDropSamples = 0; voteHz(hz > 0 ? hz : (dst > 0 ? dst : 120)); } else Rms.release();
             }
         }
     }
@@ -395,6 +415,12 @@ public class FiService extends IFiService.Stub {
             o.put("panelHz", panelHz); o.put("hzAutoDetect", hzAutoDetect);
             o.put("picassoChecked", picassoChecked); o.put("picassoOk", picassoOk);
             o.put("autoMem", autoMemResult);
+            o.put("memcEffective", get("system", "gamecube_memc_effective"));
+            o.put("maybeIneffective", maybeIneffective);
+            o.put("hzAvoided", hzAvoidedPkg);
+            o.put("official", officialPkgs.contains(pkg));
+            o.put("officialPkgs", String.join(",", officialPkgs));
+            synchronized (overwriteHistory) { o.put("overwriteHistory", String.join("\n", overwriteHistory)); }
             o.put("pending", pendingUntil > System.currentTimeMillis());
             o.put("session", sessionJson());
             o.put("lastSession", lastSession);
@@ -584,6 +610,7 @@ public class FiService extends IFiService.Stub {
                 orig.put(pkg, entry == null ? null : entry.optInt("switchState", -1));
             }
             if (entry != null && entry.optInt("switchState", -1) == 3) return true;
+            if (entry != null && pid != 0) recordOverwrite("ecosystem", "3", String.valueOf(entry.optInt("switchState", -1)));
             if (entry == null) { entry = new JSONObject().put("pkg", pkg); a.put(entry); }
             entry.put("switchState", 3);
             put(ns, ECO_KEY, a.toString());
@@ -659,6 +686,65 @@ public class FiService extends IFiService.Stub {
         } catch (Throwable ignored) {}
     }
 
+    private void recordOverwrite(String key, String expected, String actual) {
+        long now = System.currentTimeMillis();
+        String sig = key + "|" + actual;
+        if (sig.equals(lastOverwriteKey) && now - lastOverwriteAt < 3000) return;
+        lastOverwriteKey = sig; lastOverwriteAt = now;
+        String time = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new java.util.Date(now));
+        String line = time + " " + key + ": " + expected + " -> " + actual + " fg=" + foregroundPkg();
+        synchronized (overwriteHistory) {
+            overwriteHistory.addLast(line);
+            while (overwriteHistory.size() > 20) overwriteHistory.removeFirst();
+        }
+    }
+    private void startObservers() {
+        if (observerOn || ctx == null) return;
+        try {
+            observerThread = new android.os.HandlerThread("fi-observer");
+            observerThread.start();
+            android.os.Handler h = new android.os.Handler(observerThread.getLooper());
+            android.database.ContentObserver obs = new android.database.ContentObserver(h) {
+                @Override public void onChange(boolean selfChange, android.net.Uri uri) {
+                    try {
+                        if (pid == 0 || src <= 0 || paused || screenOff) return;
+                        String u = uri == null ? "" : uri.toString();
+                        if (u.contains("gamecube_frame_interpolation") && !u.contains("ecosystem")) {
+                            String v = get("system", "gamecube_frame_interpolation");
+                            if (!fiValue().equals(v)) recordOverwrite("fi", fiValue(), v);
+                        } else if (u.contains("gpu_memc_frame_rate")) {
+                            String v = get("global", "gpu_memc_frame_rate");
+                            if (!gpuValue().equals(v)) recordOverwrite("gpu", gpuValue(), v);
+                        } else if (u.contains("ecosystem")) {
+                            refreshEcoState();
+                            if (ecoState != 3 && ecoState != -999) recordOverwrite("ecosystem", "3", String.valueOf(ecoState));
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            };
+            ctx.getContentResolver().registerContentObserver(
+                android.provider.Settings.System.getUriFor("gamecube_frame_interpolation"), false, obs);
+            ctx.getContentResolver().registerContentObserver(
+                android.provider.Settings.Global.getUriFor("gpu_memc_frame_rate"), false, obs);
+            ctx.getContentResolver().registerContentObserver(
+                android.provider.Settings.System.getUriFor(ECO_KEY), false, obs);
+            observerOn = true;
+        } catch (Throwable ignored) {}
+    }
+    private void loadOfficialList() {
+        officialLoaded = true;
+        try {
+            String out = exec("sh", "-c", "cat /system/etc/gamecube/FrameInterConfigList.xml 2>/dev/null; cat /vendor/etc/gamecube/FrameInterConfigList.xml 2>/dev/null; ls /system/etc/gamecube/ 2>/dev/null");
+            officialRaw = out == null ? "" : out;
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z0-9_]+){2,}").matcher(officialRaw);
+            while (m.find()) {
+                String v = m.group();
+                if (!v.endsWith(".xml") && !v.contains("gamecube")) officialPkgs.add(v);
+                if (officialPkgs.size() > 2000) break;
+            }
+        } catch (Throwable ignored) {}
+    }
     private String fiValue() { return "1:3:" + pid + ":" + src + ":" + dst; }
     // GameCube appears to key on package name; global ZZZ (com.HoYoverse.Nap)
     // is written as the CN name (com.miHoYo.Nap). Values match SolCube's.
@@ -754,11 +840,12 @@ public class FiService extends IFiService.Stub {
             put("system", "gamecube_frame_interpolation", fiValue());
             put("global", "gpu_memc_frame_rate", gpuValue());
         }
-        boolean lockHz = hzOnce >= 0 ? hzOnce == 1 : (hzLock || hz > 0);
+        boolean lockHz = hzOnce >= 0 ? hzOnce == 1 : ((hzLock || hz > 0) && !(cur != null && cur.hzAvoid));
+        if (lockHz && hzCheckUntil == 0) { hzBaselineOut = lastFpsOut; hzCheckUntil = System.currentTimeMillis() + 20000; hzDropSamples = 0; }
         if (lockHz) voteHz(hz > 0 ? hz : dst); else if (hzOnce == 0) Rms.release();
         if (srFor()) { put("system", "vivo_sr_status", "2"); put("global", "vsr_value_from_gamecube", "1"); }
     }
-    private void fiOff() {
+    private void fiOff() { ineffectiveSamples = 0; maybeIneffective = false; hzCheckUntil = 0;
         if (fiSince > 0) { fiMillis += System.currentTimeMillis() - fiSince; fiSince = 0; }
         put("system", "gamecube_frame_interpolation", "0:-1:" + pid + ":0:0");
         put("global", "gpu_memc_frame_rate", gpuPkg() + "_0_" + pid + "_0_-1_-1_-1");
@@ -826,10 +913,33 @@ public class FiService extends IFiService.Stub {
             if (!pkg.isEmpty() && layer.contains(pkg)) best = Math.max(best, n);
         }
         int frames = best >= 0 ? best : global;
-        lastFps = frames < 0 ? -1 : (int) Math.round(frames / sec);
-        // Global timestats frames include the MEMC output presented to the
-        // display, so this is the measured output FPS (input is lastFps).
-        lastFpsOut = global < 0 ? -1 : (int) Math.round(global / sec);
+        int inFps = frames < 0 ? -1 : (int) Math.round(frames / sec);
+        // Spike rejection: a screenshot / overlay burst can inflate the
+        // global count for one interval; discard implausible jumps.
+        int cap = Math.max(dst, panelHz);
+        int outFps = global < 0 ? -1 : (int) Math.round(global / sec);
+        if (cap > 0 && outFps > cap + 25) outFps = prevFpsOut;
+        if (prevFpsOut > 0 && outFps > prevFpsOut + 60 && cap > 0 && outFps > cap + 10) outFps = prevFpsOut;
+        lastFps = inFps;
+        lastFpsOut = outFps;
+        if (outFps > 0) prevFpsOut = outFps;
+        // B7: output staying at input level while interpolating.
+        if (pid != 0 && src > 0 && inFps > 0 && outFps > 0 && outFps <= inFps + 5) {
+            if (++ineffectiveSamples >= 5) maybeIneffective = true;
+        } else { ineffectiveSamples = 0; maybeIneffective = false; }
+        // C11: Hz lock auto-avoid when output drops right after locking.
+        if (hzCheckUntil > 0 && System.currentTimeMillis() < hzCheckUntil
+                && hzBaselineOut > 30 && outFps > 0) {
+            if (outFps < hzBaselineOut * 0.85 && hzBaselineOut - outFps >= 12) {
+                if (++hzDropSamples >= 3) {
+                    hzCheckUntil = 0; hzDropSamples = 0;
+                    if (cur != null) cur.hzAvoid = true;
+                    hzAvoidedPkg = pkg;
+                    hzOnce = 0;
+                    Rms.release();
+                }
+            } else hzDropSamples = 0;
+        }
         return lastFps;
     }
 
@@ -1135,7 +1245,7 @@ public class FiService extends IFiService.Stub {
             }
             return 3000;
         }
-        if (measure && n % 2 == 0) readFps();
+        if ((measure || hzCheckUntil > System.currentTimeMillis()) && n % 2 == 0) readFps();
         if (n % 10 == 1) {
             int t = readTemp();
             if (t > maxTemp) maxTemp = t;
@@ -1189,12 +1299,12 @@ public class FiService extends IFiService.Stub {
             // The system may revert the ecosystem switchState while the
             // game runs; re-assert it (no write when already 3).
             if (src > 0 && ecoRewrite) applyEcosystem();
-            if (src > 0 && !gpuValue().equals(get("global", "gpu_memc_frame_rate"))) { conflictCount++; fiOn(); }
+            if (src > 0) { String gv = get("global", "gpu_memc_frame_rate"); if (!gpuValue().equals(gv)) { conflictCount++; recordOverwrite("gpu", gpuValue(), gv); fiOn(); } }
         }
         // value check once a second (step runs every 500ms)
-        if (src > 0 && n % 2 == 0 && !fiValue().equals(get("system", "gamecube_frame_interpolation"))) {
-            conflictCount++;
-            fiOn();
+        if (src > 0 && n % 2 == 0) {
+            String fv = get("system", "gamecube_frame_interpolation");
+            if (!fiValue().equals(fv)) { conflictCount++; recordOverwrite("fi", fiValue(), fv); fiOn(); }
         }
         return 500;
     }

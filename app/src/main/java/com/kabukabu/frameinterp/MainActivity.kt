@@ -152,6 +152,11 @@ class MainActivity : Activity() {
         for (b in btns) addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             .apply { rightMargin = dp(6); topMargin = dp(6) })
     }
+    private fun compactBtn(b: Button): Button = b.apply {
+        textSize = 13f; maxLines = 1; setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setPadding(dp(2), 0, dp(2), 0); minWidth = 0; minimumWidth = 0
+    }
     private fun switchRow(key: String, def: Boolean, label: String, push: Boolean = true,
                           onChange: ((Boolean) -> Unit)? = null): LinearLayout =
         LinearLayout(this).apply {
@@ -203,7 +208,7 @@ class MainActivity : Activity() {
         val pages = List(4) {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(110))
+                setPadding(dp(16), dp(8), dp(16), dp(140))
                 visibility = View.GONE
             }
         }
@@ -253,7 +258,7 @@ class MainActivity : Activity() {
         root.addView(nav, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM).apply {
-            leftMargin = dp(20); rightMargin = dp(20); bottomMargin = dp(18)
+            leftMargin = dp(16); rightMargin = dp(16); bottomMargin = dp(28)
         })
 
         buildHome(pages[0])
@@ -431,16 +436,16 @@ class MainActivity : Activity() {
         page.addView(card().apply {
             addView(sectionHeader(tr("手動Hz固定", "Manual Hz lock")))
             val hzBtns = listOf(60, 90, 120, 144, 165).map { hz ->
-                tonalButton("$hz") {
+                compactBtn(tonalButton("$hz") {
                     prefs.edit().putInt("manualHz", hz).apply()
                     WatchService.push(this@MainActivity)
                     toast(tr("${hz}Hz固定を送信", "Sent ${hz}Hz lock"))
-                }
-            } + outlinedButton(tr("解除", "Off")) {
+                })
+            } + compactBtn(outlinedButton(tr("解除", "Off")) {
                 prefs.edit().putInt("manualHz", 0).apply()
                 WatchService.push(this@MainActivity)
                 toast(tr("Hz固定を解除", "Hz lock released"))
-            }
+            })
             addView(rowBtns(*hzBtns.toTypedArray()))
         })
         // Reset & play records
@@ -466,9 +471,9 @@ class MainActivity : Activity() {
             addView(diagView)
             addView(rowBtns(
                 tonalButton(tr("診断情報をコピー（Issue用）", "Copy diagnostics (for issues)")) { copyDiagnostics() },
-                outlinedButton(tr("GitHubでIssueを報告", "Report an issue on GitHub")) {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kabukabu-a11y/OriginOS-MEMC/issues/new"))) }
+                outlinedButton(tr("GitHubでIssueを報告", "Report an issue on GitHub")) { reportIssue() }
             ))
+            addView(tonalButton(tr("セルフテスト", "Self-test")) { selfTest() })
         })
     }
 
@@ -809,6 +814,8 @@ class MainActivity : Activity() {
                 if (e.battDst > 0) add(tr("電池少: ${e.battSrc}→${e.battDst}", "low battery: ${e.battSrc}→${e.battDst}"))
                 if (e.chargeDst > 0) add(tr("充電中: ${e.chargeSrc}→${e.chargeDst}", "charging: ${e.chargeSrc}→${e.chargeDst}"))
             }
+            val official = WatchService.status?.optString("officialPkgs")?.split(",")?.contains(e.pkg) == true
+            if (official) badges.addView(badge(tr("公式対応", "Officially supported")))
             extra.forEach { badges.addView(badge(it)) }
             texts.addView(HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
@@ -905,6 +912,13 @@ class MainActivity : Activity() {
         if (o.optBoolean("throttled")) sb.append("\n").append(tr("高温のためモードを下げている", "Mode lowered due to heat"))
         sb.append("\n").append(tr("電池: ", "Battery: ")).append(o.optInt("battLevel")).append("%")
         if (o.optBoolean("charging")) sb.append(tr("（充電中）", " (charging)"))
+        sb.append("\nmemc_effective=").append(o.optString("memcEffective"))
+        if (o.optBoolean("official")) sb.append("\n").append(tr("公式対応リスト: あり", "Official list: yes"))
+        if (o.optBoolean("maybeIneffective")) sb.append("\n").append(tr(
+            "補間が効いていない可能性（出力が入力とほぼ同じ。表示チップ側で効いていて数えられない場合もある。別のカメラのスローモーションで画面を撮ると確認できる）",
+            "Interpolation may not be taking effect (output is about the same as input; it may also be working in the display chip where it cannot be counted. Filming the screen in slow motion with another camera can confirm it)"))
+        val hist = o.optString("overwriteHistory")
+        if (hist.isNotEmpty()) sb.append("\n").append(tr("上書き履歴:", "Overwrite history:")).append("\n").append(hist)
         val sessions = try { org.json.JSONArray(prefs.getString("sessions", "[]")) } catch (_: Exception) { org.json.JSONArray() }
         if (sessions.length() > 0) {
             sb.append("\n\n").append(tr("プレイ記録（新しい順）", "Play sessions (newest first)"))
@@ -1054,6 +1068,60 @@ class MainActivity : Activity() {
         return sb.toString()
     }
 
+    private fun reportIssue() {
+        val o = WatchService.status
+        val game = o?.optString("game") ?: ""
+        val mode = if (o != null && o.optInt("src") > 0) "${o.optInt("src")}->${o.optInt("dst")}" else "-"
+        val title = "[report] " + Build.MANUFACTURER + " " + Build.MODEL + " / " + game + " / " + mode
+        val body = buildString {
+            append(tr("効いた / 効かない: ", "Works / does not work: ")).append("\n")
+            append(tr("機種: ", "Device: ")).append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n")
+            append(tr("ゲーム: ", "Game: ")).append(game).append("\n")
+            append(tr("モード: ", "Mode: ")).append(mode).append("\n\n")
+            append(diagText())
+        }
+        val url = "https://github.com/kabukabu-a11y/OriginOS-MEMC/issues/new?title=" +
+            Uri.encode(title) + "&body=" + Uri.encode(body.take(6000))
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+
+    private fun selfTest() {
+        val s = WatchService.service
+        Thread {
+            val shellOut = try { s?.shell(
+                "echo fi=\$(settings get system gamecube_frame_interpolation); " +
+                "echo gpu=\$(settings get global gpu_memc_frame_rate); " +
+                "echo memc_effective=\$(settings get system gamecube_memc_effective); " +
+                Config.keepAliveCmd(packageName)) } catch (_: Exception) { null }
+            val o = WatchService.status
+            fun mark(ok: Boolean) = if (ok) "✓" else "✗"
+            val text = buildString {
+                append(mark(s != null)).append(" ").append(tr("補間サービス接続", "Interpolation service")).append("\n")
+                append(mark(o != null && o.optBoolean("hasRms"))).append(" rms\n")
+                append(mark(o != null && o.optBoolean("picassoOk"))).append(" Picasso\n")
+                append(mark(Settings.canDrawOverlays(this@MainActivity))).append(" ").append(tr("オーバーレイ権限", "Overlay permission")).append("\n")
+                append(mark(AppSwitchService.instance != null)).append(" ").append(tr("ユーザー補助", "Accessibility")).append("\n")
+                append(mark(batteryExempt())).append(" ").append(tr("電池最適化除外", "Battery exemption")).append("\n")
+                append(mark((prefs.getString("keepAliveResult", "") ?: "").contains("keep-alive"))).append(" keep-alive\n")
+                if (!shellOut.isNullOrBlank()) append("\n").append(shellOut)
+            }
+            handler.post {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(tr("セルフテスト", "Self-test")).setMessage(text)
+                    .setPositiveButton("OK", null).show()
+            }
+        }.start()
+    }
+
+    private fun conflictApps(): List<String> {
+        val candidates = listOf(
+            "dev.suite.sugar" to "SolCube", "dev.suite.kabu" to "SolCube",
+            "org.androplus.vivohighrefresh" to "vivo HiHz", "com.androplus.vivohighrefresh" to "vivo HiHz")
+        return candidates.filter { (pkg, _) ->
+            try { packageManager.getApplicationInfo(pkg, 0); true } catch (_: Exception) { false }
+        }.map { it.second }.distinct()
+    }
+
     private fun copyDiagnostics() {
         val s = WatchService.service
         Thread {
@@ -1063,6 +1131,11 @@ class MainActivity : Activity() {
             val hal = try {
                 s?.shell("dumpsys thermalservice | grep -E 'Temperature\\{mValue' | head -12")
             } catch (_: Exception) { null }
+            val related = try { s?.shell(
+                "for ns in system global secure; do echo \$ns; settings list \$ns | grep -iE 'gamecube|memc|frame_interpolation|ecosystem|vsr|picasso'; done; " +
+                "echo ---versions; dumpsys package com.vivo.gamecube 2>/dev/null | grep -m1 versionName; " +
+                "ls /vendor/lib64 2>/dev/null | grep -i picasso; ls /system/etc/gamecube/ 2>/dev/null; " +
+                "getprop ro.build.fingerprint") } catch (_: Exception) { null }
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
             val text = buildString {
                 append("OriginOS-MEMC ").append(ver).append("\n")
@@ -1075,6 +1148,8 @@ class MainActivity : Activity() {
                 append(" hot=").append(prefs.getInt("hot", 450)).append("/").append(prefs.getString("hotSource", "battery")).append("\n")
                 append("Apps: ").append(entries.joinToString { "${it.pkg} ${Config.modeLabel(it.src, it.dst)}" + if (it.hz > 0) " ${it.hz}Hz" else "" }).append("\n")
                 append(diagText())
+                append("\nPanel Hz: ").append(Config.panelModes(this@MainActivity).joinToString("/")).append("\n")
+                if (!related.isNullOrBlank()) append("\nRelated settings:\n").append(related)
                 if (!hal.isNullOrBlank()) append("\nThermal HAL:\n").append(hal)
             }
             handler.post { copy(text); toast(tr("診断情報をコピーした", "Diagnostics copied")) }
@@ -1297,6 +1372,20 @@ class MainActivity : Activity() {
                     body.addView(bodyText(tr(
                         "vivo / iQOOのフレーム補間（MEMC）を、選んだアプリで有効化するアプリ。rootなしでShizuku経由、またはrootで動く。",
                         "Turns on vivo / iQOO frame interpolation (MEMC) for the apps you choose. Runs via Shizuku without root, or with root.")))
+                    val conflicts = conflictApps()
+                    if (conflicts.isNotEmpty()) {
+                        body.addView(bodyText(
+                            tr("競合の可能性: ", "Possible conflict: ") + conflicts.joinToString(" / ") +
+                            tr(" が入っている。補間やHz固定が上書きされるので、止めてから使ってね。",
+                               " is installed. It can overwrite interpolation / Hz lock, so stop it first.")))
+                        body.addView(outlinedButton(tr("競合アプリの設定を開く", "Open conflicting app settings")) {
+                            val pkg = listOf("dev.suite.sugar", "dev.suite.kabu",
+                                "org.androplus.vivohighrefresh", "com.androplus.vivohighrefresh")
+                                .firstOrNull { try { packageManager.getApplicationInfo(it, 0); true } catch (_: Exception) { false } }
+                            if (pkg != null) startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", pkg, null)))
+                        })
+                    }
                     body.addView(bodyText(tr(
                         "対応端末かどうかは起動時に自動チェックする。Picasso系スタックがない端末では効かない。",
                         "Compatibility is checked automatically at startup. Devices without the Picasso stack cannot use it.")))

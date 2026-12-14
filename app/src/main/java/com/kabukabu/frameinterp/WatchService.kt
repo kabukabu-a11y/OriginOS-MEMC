@@ -525,6 +525,11 @@ class WatchService : Service() {
         else if (o.optString("pauseReason") == "hotGuard")
             message = tr("高温停止（再開しない）", "Hot stop (no resume)")
         else if (message == battMsg) message = tr("稼働中", "Running")
+        val hzAv = o.optString("hzAvoided")
+        if (hzAv.isNotEmpty() && !p.getBoolean("hzAvoid_" + hzAv, false)) {
+            p.edit().putBoolean("hzAvoid_" + hzAv, true).apply()
+            message = tr("Hz固定で出力が下がったため、このゲームではHz固定を外して覚えた", "Hz lock lowered output, so it is now avoided for this game")
+        }
         val cfgErr = o.optString("configError")
         if (cfgErr.isNotEmpty()) message = tr("設定エラー: ", "Config error: ") + cfgErr
         updateOverlay(o)

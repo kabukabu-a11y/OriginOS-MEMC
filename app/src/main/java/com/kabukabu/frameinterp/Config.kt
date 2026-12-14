@@ -146,7 +146,8 @@ object Config {
                 .put("hz", e.hz).put("sr", e.sr).put("hot", e.hot).put("autoDelay", e.autoDelay)
                 .put("delay", e.delay).put("battSrc", e.battSrc).put("battDst", e.battDst)
                 .put("chargeSrc", e.chargeSrc).put("chargeDst", e.chargeDst)
-                .put("autoSrc", mem?.optInt(0) ?: 0).put("autoDst", mem?.optInt(1) ?: 0))
+                .put("autoSrc", mem?.optInt(0) ?: 0).put("autoDst", mem?.optInt(1) ?: 0)
+                .put("hzAvoid", p.getBoolean("hzAvoid_" + e.pkg, false)))
         }
         return JSONObject().put("games", arr)
             .put("hzLock", p.getBoolean("hzLock", false))
@@ -223,6 +224,12 @@ object Config {
         if (modes.isNullOrEmpty()) 0
         else Math.round(modes.maxOf { it.refreshRate })
     } catch (_: Exception) { 0 }
+
+    fun panelModes(c: Context): List<Int> = try {
+        val dm = c.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val d = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        d?.supportedModes?.map { Math.round(it.refreshRate) }?.distinct()?.sorted() ?: emptyList()
+    } catch (_: Exception) { emptyList() }
 
     fun modeLabel(src: Int, dst: Int) = when {
         src < 0 -> tr("自動", "Auto")

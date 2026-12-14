@@ -42,3 +42,9 @@
 - v1.16.1実機確認待ち: アイコンの丸が枠で切れず余白があるか、ライト/ダーク両方。
 - v1.16.2（本人提供パッチ v1.16.1_3_vfjm.patch 適用。パッチは1.16.0→1.16.1前提だったがアイコン版が1.16.1を先に使ったため1.16.2に繰り上げ）：watchdog/boot再起動がdesiredRunningも尊重（Watchdog.wanted判定、稼働中/接続中は重複ブート放送を無視）、ApiReceiverで表示言語を適用。
 - v1.16.2実機確認待ち: 再起動後にdesiredRunningだけで復帰するか、重複ブートで二重開始しないか、Intent API経由の通知言語。
+- gamecube_memc_effective診断表示を採用（本人指示 2026-12-14、次回実装）：読み取り専用、診断に「実際に効いているか」の切り分けとして表示。次点候補：SurfaceFlinger --latency診断、peak/min_refresh_rate実験的フォールバック、gamecube_frame_interpolation_for_sr実機検証後。
+- 新機能案（本人提示 2026-12-14、未実装）：A効かない原因特定（診断でsettings関連キー全部出力＋機種/ビルド/GameCube・Picasso version/対応Hz、上書き履歴ContentObserver、報告ボタンでGitHub issue、切り分けウィザード、FrameInterConfigList公式対応バッジ） B効いているか表示（前面レイヤーのみFPS計測＋跳ね値破棄、効いていない可能性表示＋カメラ確認案内、1%Low/フレームタイムグラフ任意） C対応拡大（機種相性表JSON＋更新チェック取得、Hz固定自動回避） D常駐・使い勝手（自動起動リスト実機結果次第、セルフテスト、モード別消費電力、初回競合チェックSolCube/HiHz） Eコード・配布（MainActivity分割、単体テスト/lint CI、リリースノート自動生成、TODO整理）。
+- iQOO Neo 12報告（X @408koiphone、2026-12-14）：55→165でavg46〜52、60→120でも約60のまま、160表示はゲームアシスタント/録画オーバーレイ時のみ。Neo 12はQ3搭載で公式フレーム補間対応機のため、非対応ではなく競合/経路違いの可能性。切り分け：SolCube・HiHz停止、ゲームアシスタント側の超フレームOFF、稼働中診断スクショ（fi/gpu/ecosystem/Picasso）、対象ゲーム名。memc_effective診断が入れば「書けたが効いてない」判定に使う。
+- v1.17.0: 手動Hz固定ボタン改行崩れ修正（compact 1行）、浮遊ピルナビ下部切れ対策（スクロール末尾余白140dp・ナビ下マージン28dp）、memc_effective診断、A1診断コピーにsettings関連キー全部＋機種/ビルド/GameCube・Picasso/パネルHz一覧、A2上書き履歴（ContentObserver＋ポーリング検知、時刻・前後・前面アプリ、20件）、A3報告ボタン（診断入りGitHub issue、効いた/効かない・機種・ゲーム・モード入力済み）、A5 FrameInterConfigList公式対応バッジ、B6前面レイヤーFPS＋スパイク破棄、B7効いていない可能性表示＋カメラ確認案内、C11 Hz固定自動回避（出力低下を検知してゲーム別に記憶）、D13セルフテスト、D15初回競合チェック（SolCube/HiHz）。
+- v1.17.0で見送り：A4切り分けウィザード（UI規模大、次回）、B8 1%Low/グラフ（任意、次回）、C10機種相性表JSON（報告が集まってから）、D12自動起動リスト（v1.16.0対策の実機結果待ち）、D14モード別消費電力（current_now取得可否の実機確認後）、E MainActivity分割/テスト/lint/リリースノート自動生成/TODO整理（次回）。
+- v1.17.0実機確認待ち: 手動Hzボタン1行表示、設定タブ下部ナビ切れ解消、memc_effective値、診断コピーの関連キー、Neo 12等で上書き履歴・効いていない可能性表示、公式対応バッジ、Hz固定自動回避の発動と記憶、セルフテスト表示、競合チェック表示。
