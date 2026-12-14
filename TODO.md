@@ -38,3 +38,5 @@
 - バグ：浮遊ピル型ナビの「設定」タブ右端が切れている（本人スクショ ~/workspace/user/files/1000017155_2_nv37.jpg、2026-12-14）。次回修正。
 - v1.16.0: 自動起動対策一式（電池最適化除外ダイアログ＋状態✓＋ホーム/設定/セットアップで促し、keep-alive一式を開くたび・接続時再適用＋診断読み戻し、BootReceiverにMY_PACKAGE_REPLACED/USER_UNLOCKED/LOCKED_BOOT＋directBootAware、自動起動誘導resolveActivity方式＋BGSTARTUPMANAGER＋アプリ詳細フォールバック、根拠なしAUTO_START/app_auto_start_削除、常駐チェックリスト（自動起動/関連起動/高耗電/電池無制限/タスクロック）、停止検知watchdog＋15分アラームバックストップ・通知は6時間に1回まで）、表示言語設定（システム/ja/en/zh/id/hi/pt/es/ru）、新アイコン（adaptive icon＋mipmap-night/drawable-nightでライト/ダーク分離。OriginOS 7ランチャーが-nightを拾うかは実機確認待ち。公式の深色图标はデフォルトテーマ前提のため第三者アプリでは切り替わらない可能性あり）、浮遊ピルナビ「設定」右端切れ修正（overshoot廃止・float幅・クランプ・clip）。
 - v1.16.0実機確認待ち: 電池最適化除外の促し表示と除外後の消滅、チェックリスト各行の遷移先（自動起動/関連起動/高耗電画面が開くか）、keep-alive診断読み戻し、更新後・再起動後の自動復帰、watchdog復帰、言語切替の全画面反映、アイコンのライト/ダーク切替（OriginOS 7）、ナビ右端切れ解消。
+- v1.16.1: アイコン調整。本人実機確認でOriginOS 7が-nightアイコンを拾うことが判明。端の丸が枠で切れるためモチーフを84%に縮小し中央寄せ（周囲はミラー補完でグラデーション継続）。adaptive bg・legacy全密度・night全密度に適用。
+- v1.16.1実機確認待ち: アイコンの丸が枠で切れず余白があるか、ライト/ダーク両方。
