@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -38,6 +39,9 @@ class MainActivity : Activity() {
     private lateinit var heroFps: TextView
     private lateinit var heroTemp: TextView
     private var warnCard: LinearLayout? = null
+    private var battCard: LinearLayout? = null
+    private val checklistRefresh = mutableListOf<() -> Unit>()
+    private var navAnimator: ValueAnimator? = null
     private var warnDismissed = false
     private var setupOverlay: FrameLayout? = null
     private var setupBack: (() -> Unit)? = null
@@ -172,6 +176,7 @@ class MainActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Config.applyLang(this)
         super.onCreate(savedInstanceState)
         pal = palette()
         entries = Config.load(this)
@@ -224,6 +229,8 @@ class MainActivity : Activity() {
                 alpha(pal.outline, 140))
             elevation = dp(8).toFloat()
             setPadding(dp(6), dp(6), dp(6), dp(6))
+            clipToPadding = true
+            clipChildren = true
         }
         val indicator = View(this).apply {
             background = roundBg(blend(pal.primaryContainer, 0xFF00BFA5.toInt(), 0.18f), 24)
@@ -234,6 +241,8 @@ class MainActivity : Activity() {
         navLabels = tabLabels.mapIndexed { i, label ->
             TextView(this).apply {
                 text = label; textSize = 13f; gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setOnClickListener { selectTab(i, pages, nav) }
             }.also {
                 navRow.addView(it, LinearLayout.LayoutParams(0, dp(48), 1f))
@@ -257,6 +266,16 @@ class MainActivity : Activity() {
         if (!prefs.getBoolean("setupDone", false)) showSetup(root)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         render()
+        if (Watchdog.wanted(this)) Watchdog.schedule(this)
+        // Re-apply keep-alive exemptions every time the app opens.
+        WatchService.service?.let { s2 ->
+            Thread {
+                try {
+                    val out = s2.shell(Config.keepAliveCmd(packageName))
+                    prefs.edit().putString("keepAliveResult", out.trim().take(600)).apply()
+                } catch (_: Exception) {}
+            }.start()
+        }
         if (prefs.getBoolean("autoStart", false) && !prefs.getBoolean("manualStop", false) && !WatchService.running) startService()
     }
 
@@ -278,15 +297,23 @@ class MainActivity : Activity() {
         nav.post {
             val inner = nav.width - nav.paddingLeft - nav.paddingRight
             if (inner <= 0) return@post
-            val tabW = inner / navLabels.size
+            // Float division + clamping: integer tab widths and the old
+            // overshoot easing pushed the indicator past the right edge
+            // of the pill on the last tab, clipping it.
+            val tabW = inner.toFloat() / navLabels.size
             val lp = ind.layoutParams as FrameLayout.LayoutParams
-            if (lp.width != tabW) { lp.width = tabW; ind.layoutParams = lp }
-            val target = (nav.paddingLeft + tabW * i).toFloat()
+            val w = tabW.toInt()
+            if (lp.width != w) { lp.width = w; ind.layoutParams = lp }
+            val maxX = (nav.width - nav.paddingRight - w).toFloat()
+            val target = (nav.paddingLeft + tabW * i).coerceAtMost(maxX)
+            navAnimator?.cancel()
             if (ind.translationX == 0f && i == 0) ind.translationX = target
-            else ValueAnimator.ofFloat(ind.translationX, target).apply {
-                duration = 320
-                interpolator = android.view.animation.OvershootInterpolator(0.6f)
-                addUpdateListener { ind.translationX = it.animatedValue as Float }
+            else navAnimator = ValueAnimator.ofFloat(ind.translationX, target).apply {
+                duration = 280
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener {
+                    ind.translationX = (it.animatedValue as Float).coerceAtMost(maxX)
+                }
                 start()
             }
         }
@@ -319,6 +346,16 @@ class MainActivity : Activity() {
             })
         }
         page.addView(warnCard)
+        battCard = card().apply {
+            addView(sectionHeader(tr("電池最適化から除外してね", "Exclude from battery optimization")))
+            addView(labelText(tr(
+                "除外しないと、バックグラウンドで止められて補間が切れることがある。",
+                "Without the exemption the system may stop it in the background and interpolation will cut out."), 14f, sub = true))
+            addView(filledButton(tr("電池最適化を無効にする", "Disable battery optimization")) {
+                requestBatteryExemption()
+            })
+        }
+        page.addView(battCard)
         val upd = prefs.getString("updateAvailable", "") ?: ""
         if (upd.isNotEmpty()) page.addView(card().apply {
             addView(sectionHeader(tr("新しいバージョン v$upd がある（GitHub）", "New version v$upd available (GitHub)")))
@@ -629,9 +666,27 @@ class MainActivity : Activity() {
             addView(switchRow("autoStart", false, tr("自動開始（起動時・アプリを開いた時）", "Start automatically (boot / app open)")))
             addView(labelText(tr("自動起動を許可しておくと、再起動後やタスクキル後も復帰しやすくなる",
                 "Allowing auto-start helps it come back after a reboot or task kill"), 14f, sub = true))
-            addView(tonalButton(tr("自動起動の設定を開く", "Open auto-start settings")) { openAutostart() })
+            addView(buildChecklist())
             addView(tonalButton(tr("バックグラウンド自動動作をオン（Shizuku）", "Allow background run (Shizuku)")) { enableBackground() })
             addView(tonalButton(tr("前面アプリ検出をオン（ユーザー補助・Shizuku）", "Turn on app detection (accessibility, Shizuku)")) { enableAccessibility() })
+        })
+        page.addView(card().apply {
+            addView(sectionHeader(tr("表示言語", "Display language")))
+            val langBtn = outlinedButton("") {}
+            fun langLabel() {
+                langBtn.text = tr("表示言語: ", "Display language: ") + langName(prefs.getString("appLang", "system") ?: "system")
+            }
+            langLabel()
+            langBtn.setOnClickListener {
+                val codes = listOf("system", "ja", "en", "zh", "id", "hi", "pt", "es", "ru")
+                rowDialog(tr("表示言語", "Display language"),
+                    codes.map { langName(it) to if (it == (prefs.getString("appLang", "system") ?: "system")) "✓" else "" }) { i ->
+                    prefs.edit().putString("appLang", codes[i]).apply()
+                    Config.applyLang(this@MainActivity)
+                    recreate()
+                }
+            }
+            addView(langBtn)
         })
         page.addView(card().apply {
             addView(sectionHeader(tr("データ管理・クレジット", "Data & credits")))
@@ -715,6 +770,8 @@ class MainActivity : Activity() {
                 append(tr("電池 ", "Battery ")).append(o.optInt("battLevel")).append("%")
                 if (o.optBoolean("charging")) append(tr("（充電中）", " (charging)"))
             }
+            battCard?.visibility = if (batteryExempt()) View.GONE else View.VISIBLE
+            checklistRefresh.forEach { try { it() } catch (_: Exception) {} }
             warnCard?.visibility = if (!warnDismissed && o != null &&
                 o.optBoolean("picassoChecked") && !o.optBoolean("picassoOk") &&
                 prefs.getBoolean("picassoCheck", true)) View.VISIBLE else View.GONE
@@ -795,6 +852,11 @@ class MainActivity : Activity() {
         } else {
             sb.append("Shizuku: ").append(if (Shizuku.pingBinder()) tr("起動中", "running") else tr("停止", "stopped")).append("\n")
         }
+        sb.append(tr("電池最適化: ", "Battery optimization: "))
+            .append(if (batteryExempt()) tr("除外済み", "exempt") else tr("対象（除外してね）", "restricted (please exempt)"))
+            .append("\n")
+        val ka = prefs.getString("keepAliveResult", "") ?: ""
+        if (ka.isNotEmpty()) sb.append(ka).append("\n")
         sb.append(tr("前面アプリ検出: ", "App detection: "))
             .append(if (AppSwitchService.instance != null) tr("ユーザー補助", "accessibility") else "dumpsys").append("\n")
         val o = WatchService.status
@@ -1115,13 +1177,9 @@ class MainActivity : Activity() {
         val s2 = WatchService.service
         if (s2 == null) { statusView.text = tr("先に開始してShizukuに接続してね", "Start first so Shizuku is connected"); return }
         Thread {
-            val out = try { s2.shell(
-                "appops set $packageName RUN_IN_BACKGROUND allow; " +
-                "appops set $packageName RUN_ANY_IN_BACKGROUND allow; " +
-                "dumpsys deviceidle whitelist +$packageName; " +
-                "cmd appops set $packageName AUTO_START allow 2>/dev/null; " +
-                "settings put global app_auto_start_$packageName 1 2>/dev/null; echo done"
-            ) } catch (e: Exception) { "error: $e" }
+            val out = try { s2.shell(Config.keepAliveCmd(packageName)) }
+                catch (e: Exception) { "error: $e" }
+            prefs.edit().putString("keepAliveResult", out.trim().take(600)).apply()
             handler.post { statusView.text = tr("バックグラウンド自動動作: ", "Background run: ") + out }
         }.start()
     }
@@ -1283,9 +1341,12 @@ class MainActivity : Activity() {
                         addView(switchRow("island", true,
                             tr("ピル表示（補間の開始時に一瞬表示）", "Pill when interpolation starts"), push = false))
                     })
+                    body.addView(card().apply {
+                        addView(sectionHeader(tr("常駐チェックリスト", "Keep-alive checklist")))
+                        addView(buildChecklist())
+                    })
                     body.addView(tonalButton(tr("バックグラウンド自動動作をオン（Shizuku）", "Allow background run (Shizuku)")) { enableBackground() })
                     body.addView(tonalButton(tr("前面アプリ検出をオン（ユーザー補助・Shizuku）", "Turn on app detection (accessibility, Shizuku)")) { enableAccessibility() })
-                    body.addView(tonalButton(tr("自動起動の設定を開く", "Open auto-start settings")) { openAutostart() })
                     body.addView(outlinedButton(tr("おすすめ設定と一覧（GitHub）", "Recommended settings list (GitHub)")) {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
                             "https://github.com/kabukabu-a11y/OriginOS-MEMC#recommended-settings")))
@@ -1384,17 +1445,122 @@ class MainActivity : Activity() {
         rowDialog(tr("選択", "Choose"), opts.map { label(it) to "" }) { done(opts[it]) }
     }
 
-    private fun openAutostart() {
-        val screens = listOf(
-            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
-            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
-            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
-            ComponentName("com.iqoo.secure", "com.iqoo.secure.safeguard.PurviewTabActivity")
-        )
-        for (screen in screens) {
-            try { startActivity(Intent().setComponent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Throwable) {}
+    private fun langName(code: String): String = when (code) {
+        "ja" -> "日本語"; "en" -> "English"; "zh" -> "中文"; "id" -> "Bahasa Indonesia"
+        "hi" -> "हिन्दी"; "pt" -> "Português"; "es" -> "Español"; "ru" -> "Русский"
+        else -> tr("システム言語", "System language")
+    }
+
+    private fun batteryExempt(): Boolean = try {
+        getSystemService(PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(packageName) == true
+    } catch (_: Exception) { false }
+
+    private fun requestBatteryExemption() {
+        if (batteryExempt()) { toast(tr("除外済み", "Already exempt")); return }
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")))
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null)))
+            }
         }
-        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
+    /** vivo keep-alive checklist. Battery exemption state is readable
+     *  (shown with ✓); vivo's own switches have no API, so those rows
+     *  open the setting and let the user tick them off. */
+    private fun buildChecklist(): LinearLayout {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun row(label: String, key: String?, open: (() -> Unit)?): Pair<CheckBox, TextView> {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val cb = CheckBox(this).apply {
+                if (key != null) {
+                    isChecked = prefs.getBoolean(key, false)
+                    setOnCheckedChangeListener { _, v ->
+                        prefs.edit().putBoolean(key, v).apply()
+                    }
+                } else isEnabled = false
+            }
+            val tv = TextView(this).apply {
+                text = label; textSize = 15f; setTextColor(pal.text)
+            }
+            r.addView(cb)
+            r.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (open != null) r.addView(Button(this).apply {
+                text = tr("開く", "Open"); isAllCaps = false; textSize = 13f
+                setTextColor(pal.onPrimaryContainer)
+                background = roundBg(pal.primaryContainer, 14)
+                minHeight = dp(40)
+                setOnClickListener { open() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            box.addView(r)
+            return cb to tv
+        }
+        row(tr("自動起動を許可", "Allow auto-start"), "chkAutoStart") { openAutostart() }
+        row(tr("関連起動を許可", "Allow linked start"), "chkRelatedStart") { openAutostart() }
+        row(tr("バックグラウンド高耗電を許可", "Allow high background power use"), "chkHighPower") { openHighPower() }
+        val (battCb, battTv) = row(tr("電池最適化を無効（電池無制限）", "Battery optimization off (unrestricted)"), null) {
+            requestBatteryExemption()
+        }
+        row(tr("最近のタスクでロック", "Lock in recent tasks"), "chkTaskLock", null)
+        fun refreshBatt() {
+            val ok = batteryExempt()
+            battCb.isChecked = ok
+            battTv.text = tr("電池最適化を無効（電池無制限）", "Battery optimization off (unrestricted)") +
+                if (ok) " ✓" else ""
+        }
+        refreshBatt()
+        checklistRefresh.add { refreshBatt() }
+        box.addView(labelText(tr(
+            "自動起動・関連起動・高耗電はvivo側のスイッチで、アプリからは状態を読めない。設定を開いてONにしたらチェックしてね。タスクロックは最近のアプリ画面でこのアプリを長押し→ロック。",
+            "Auto-start, linked start and high power use are vivo switches whose state the app cannot read. Open the setting, turn them on, then tick them. For task lock, long-press this app in Recents and lock it."), 13f, sub = true))
+        return box
+    }
+
+    private fun openScreen(candidates: List<Intent>) {
+        for (i in candidates) {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Resolve first: blind startActivity on a missing vivo screen
+            // throws on some builds instead of falling through.
+            val ok = try { packageManager.resolveActivity(i, 0) != null }
+                catch (_: Exception) { false }
+            if (!ok) continue
+            try { startActivity(i); return } catch (_: Throwable) {}
+        }
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)))
+    }
+
+    private fun openAutostart() {
+        openScreen(listOf(
+            Intent("com.iqoo.secure.BGSTARTUPMANAGER").setPackage("com.vivo.permissionmanager"),
+            Intent().setComponent(ComponentName("com.vivo.permissionmanager",
+                "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+            Intent().setComponent(ComponentName("com.iqoo.secure",
+                "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+            Intent().setComponent(ComponentName("com.iqoo.secure",
+                "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager")),
+            Intent().setComponent(ComponentName("com.iqoo.secure",
+                "com.iqoo.secure.safeguard.PurviewTabActivity"))
+        ))
+    }
+
+    private fun openHighPower() {
+        openScreen(listOf(
+            Intent().setComponent(ComponentName("com.vivo.abe",
+                "com.vivo.abe.ExcessivePowerManagerActivity")),
+            Intent().setComponent(ComponentName("com.iqoo.powersaving",
+                "com.iqoo.powersaving.PowerSavingManagerActivity")),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        ))
     }
 
     private fun pickMode(e: Entry) {

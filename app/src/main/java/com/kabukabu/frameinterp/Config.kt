@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 fun tr(ja: String, en: String): String {
-    val lang = Locale.getDefault().language
+    val lang = Config.langOverride ?: Locale.getDefault().language
     if (lang == "ja") return ja
     val idx = when (lang) {
         "zh" -> 0; "id", "in" -> 1; "hi" -> 2; "pt" -> 3; "es" -> 4; "ru" -> 5
@@ -29,6 +29,29 @@ fun tr(ja: String, en: String): String {
 
 /** One place that builds what FiService gets, so the app and the tile send the same thing. */
 object Config {
+    /** In-app language choice ("ja"/"en"/"zh"/"id"/"hi"/"pt"/"es"/"ru"),
+     *  null = follow the system language. Loaded from prefs at startup. */
+    @Volatile var langOverride: String? = null
+    fun applyLang(c: Context) {
+        val v = prefs(c).getString("appLang", "system") ?: "system"
+        langOverride = if (v == "system") null else v
+    }
+
+    /** Keep-alive shell commands (standard Android restrictions only;
+     *  vivo's own auto-start / high-power switches have no shell API).
+     *  Re-applied every time the app opens / the service connects, with a
+     *  read-back so diagnostics show whether they stuck. */
+    fun keepAliveCmd(pkg: String): String =
+        "appops set $pkg RUN_IN_BACKGROUND allow; " +
+        "appops set $pkg RUN_ANY_IN_BACKGROUND allow; " +
+        "cmd appops set $pkg AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore; " +
+        "dumpsys deviceidle whitelist +$pkg; " +
+        "am set-standby-bucket $pkg active; " +
+        "echo keep-alive:; " +
+        "dumpsys deviceidle whitelist | grep -F $pkg; " +
+        "cmd appops get $pkg RUN_ANY_IN_BACKGROUND; " +
+        "am get-standby-bucket $pkg; echo done"
+
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("fi", Context.MODE_PRIVATE)
 
     data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int,

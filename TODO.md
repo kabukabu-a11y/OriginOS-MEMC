@@ -31,3 +31,10 @@
 - v1.15.1実機確認待ち: オーバーレイ角丸、テスト適用ボタン（ゲームから戻って押す/解除）、120Hz端末で固定55→165が上限に丸まるか、外出プロファイル＋充電中モードで上限90を超えないか、バッジ横スクロール、su拒否でリトライが止まるか、タブ切替スクロール、セットアップ完了後のスイッチ反映と戻る操作、プロファイル切替で設定タブに留まるか、プリセット追加（インストール済みのみ）。
 - v1.15.2（本人提供パッチ適用）: 出力FPS表示は補間中（src>0）のみ、root su拒否時にlibsuキャッシュシェルを破棄（後でsu許可しても再起動なしで開始可能に）、テスト適用対象からランチャー/SystemUIを除外。
 - v1.15.2実機確認待ち: 自動計測中/補間なしで出力FPSが誤表示されないか、su拒否→許可後の再開始、ホームから開いた直後のテスト適用対象。
+- 自動起動対策（未実装、本人がまだビルドしないでいいと指示 2026-12-14）：調査結論はvivo自動起動のプログラムON化は不可能（OSSにも例なし）。入れる候補：①電池最適化除外ダイアログ＋状態表示 ②keep-alive一式を開くたび再適用（deviceidle whitelist、RUN_ANY_IN_BACKGROUND/RUN_IN_BACKGROUND、AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore、set-standby-bucket active） ③BootReceiverにMY_PACKAGE_REPLACED＋USER_UNLOCKED ④自動起動誘導resolveActivity方式＋アプリ詳細フォールバック ⑤根拠なしAUTO_START appop/app_auto_start_キー削除 ⑥セットアップチェックリスト化（自動起動/関連起動/高耗電/電池無制限/タスクロック） ⑦停止検知watchdog＋アラームバックストップ。
+- バッテリー最適化除外の促し（本人指示 2026-12-14、未実装）：未除外ならセットアップ/設定/ホームで促す。ダイアログ申請＋状態✓表示とセットで入れる。
+- 言語設定の追加（本人指示 2026-12-14、次回実装）：アプリ内で表示言語を選べる設定を追加する。既存の多言語（ja/en/zh/id/hi/pt/es/ru）から選択、デフォルトはシステム言語。
+- アイコン（本人提供 2026-12-14、次回実装）：ライト用 ~/workspace/user/files/1000017148_0_z1vq.jpg、ダーク用 ~/workspace/user/files/1000017149_1_eo0t.jpg。OriginOS 7のダーク/ライトで区別できるようにする。Android標準はadaptive iconの背景/前景分離＋values-nightでmonochromeや別drawable切替が可能か要検証（ランチャー依存）。OriginOS独自仕様（テーマアイコン、-nightリソース対応）も確認して実装。
+- バグ：浮遊ピル型ナビの「設定」タブ右端が切れている（本人スクショ ~/workspace/user/files/1000017155_2_nv37.jpg、2026-12-14）。次回修正。
+- v1.16.0: 自動起動対策一式（電池最適化除外ダイアログ＋状態✓＋ホーム/設定/セットアップで促し、keep-alive一式を開くたび・接続時再適用＋診断読み戻し、BootReceiverにMY_PACKAGE_REPLACED/USER_UNLOCKED/LOCKED_BOOT＋directBootAware、自動起動誘導resolveActivity方式＋BGSTARTUPMANAGER＋アプリ詳細フォールバック、根拠なしAUTO_START/app_auto_start_削除、常駐チェックリスト（自動起動/関連起動/高耗電/電池無制限/タスクロック）、停止検知watchdog＋15分アラームバックストップ・通知は6時間に1回まで）、表示言語設定（システム/ja/en/zh/id/hi/pt/es/ru）、新アイコン（adaptive icon＋mipmap-night/drawable-nightでライト/ダーク分離。OriginOS 7ランチャーが-nightを拾うかは実機確認待ち。公式の深色图标はデフォルトテーマ前提のため第三者アプリでは切り替わらない可能性あり）、浮遊ピルナビ「設定」右端切れ修正（overshoot廃止・float幅・クランプ・clip）。
+- v1.16.0実機確認待ち: 電池最適化除外の促し表示と除外後の消滅、チェックリスト各行の遷移先（自動起動/関連起動/高耗電画面が開くか）、keep-alive診断読み戻し、更新後・再起動後の自動復帰、watchdog復帰、言語切替の全画面反映、アイコンのライト/ダーク切替（OriginOS 7）、ナビ右端切れ解消。

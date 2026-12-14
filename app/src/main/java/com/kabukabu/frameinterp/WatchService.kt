@@ -179,6 +179,14 @@ class WatchService : Service() {
             Thread {
                 try { s.configure(Config.build(this@WatchService)) } catch (_: Exception) {}
                 if (lockedOrOff) try { s.setScreenOff(true) } catch (_: Exception) {}
+                // Keep-alive exemptions can be reset by the system, so
+                // re-apply them on every (re)connect and keep the
+                // read-back for diagnostics.
+                try {
+                    val out = s.shell(Config.keepAliveCmd(packageName))
+                    Config.prefs(this@WatchService).edit()
+                        .putString("keepAliveResult", out.trim().take(600)).apply()
+                } catch (_: Exception) {}
             }.start()
             message = tr("稼働中", "Running")
             getSystemService(NotificationManager::class.java).cancel(6)
@@ -248,6 +256,7 @@ class WatchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Config.applyLang(this)
         try { Shizuku.addBinderReceivedListener(binderListener) } catch (_: Throwable) {}
         try { Shizuku.addBinderDeadListener(binderDeadListener) } catch (_: Throwable) {}
         try {
@@ -318,6 +327,7 @@ class WatchService : Service() {
     }
 
     private fun start() {
+        Watchdog.schedule(this)
         if (rootMode(this)) { startRoot(); return }
         if (!Shizuku.pingBinder()) { message = tr("Shizukuが起動していない", "Shizuku is not running"); return }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
@@ -372,6 +382,7 @@ class WatchService : Service() {
     }
 
     private fun stop() {
+        Watchdog.cancel(this)
         val s = service
         service = null
         running = false

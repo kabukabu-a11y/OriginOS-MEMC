@@ -13,6 +13,7 @@ class FiTileService : TileService() {
     override fun onStartListening() { refresh() }
 
     private fun refresh() {
+        Config.applyLang(this)
         val t = qsTile ?: return
         t.state = if (WatchService.running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) t.subtitle = if (WatchService.running) subtitle else tr("停止中", "Off")

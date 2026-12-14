@@ -19,6 +19,7 @@ class FiWidget : AppWidgetProvider() {
         @Volatile var lastText = ""
 
         fun views(c: Context): RemoteViews {
+            Config.applyLang(c)
             val rv = RemoteViews(c.packageName, R.layout.widget_fi)
             rv.setTextViewText(R.id.widget_status, statusText(c))
             // getForegroundService: a plain getService start is refused while
