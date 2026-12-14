@@ -566,6 +566,7 @@ class WatchService : Service() {
         val gpuT = o.optInt("gpuTemp", -1)
         val head = when {
             !p.getBoolean("showFps", true) || fps < 0 -> "FI"
+            o.optInt("pid") != 0 && o.optInt("fpsOut", -1) > fps -> "${fps}→${o.optInt("fpsOut")}fps"
             o.optInt("pid") != 0 && o.optInt("src") > 0 -> "${fps}→${o.optInt("dst")}fps"
             else -> "${fps}fps"
         }

@@ -20,3 +20,8 @@
 - v1.13.0実機確認待ち: Intent APIトークン認証（Tasker/MacroDroidからextra token付きで開始/停止・プロファイル切替・テスト適用）、rootモード（su許可・再起動後の自動復帰・停止でプロセスが残らない）、Shizuku切断通知と自動再開、自動モード記憶で即開始＋裏再計測の切替、充電中/電池残量少モード、ホーム画面ウィジェット（状態表示・ボタン）、温度/FPS推移グラフとCSV、用途別プロファイル切替（自宅/外出の上限fps）、前面アプリテスト適用、固定モード起動後ディレイ、高温停止ガード、通知3アクションとモード切替後の通知文更新、reset後に補間が再開しない、横/縦オーバーレイ座標と温度カラー、診断コピーのThermal HAL行。
 - key_frame_interpolation_ecosystem書き換え（v1.13.2で実装済み）：S50 Pro Miniでfi=0:-1:0:0:0に戻される。settingsのkey_frame_interpolation_ecosystemはJSON配列[{"pkg":...,"switchState":3}]形式で、switchState=3で補間発動らしい（原神3、ゼンゼロ-1）。対象アプリを3に書き換え、元値保存・停止時復元、設定オン/オフ、診断表示。
 - v1.13.2実機確認待ち: S50 Pro Miniでecosystem switchState=3書き換え後にゼンゼロ補間が発動するか（fi値が0:-1:0:0:0に戻されないか）、診断のecosystem switchState表示とnamespace、停止/リセットで元のswitchStateに戻るか、設定オフで書き換えないか。
+- オーバーレイFPS実測表示（未実装、本人がまだビルドしないでいいと指示 2026-12-13）：現行はモード目標値固定表示（例52→165fps）。既存FPS計測を使って実測値を定期更新、測れない場合は従来表示にフォールバック。
+- v1.14.0: MainActivity UI再設計（4タブ：ホーム/アプリ/表示/設定、Dynamic Color、カード/バッジ/ピルナビ）。既存機能は全維持（prefsキー・文字列の旧版突き合わせで欠落なし確認）。
+- オーバーレイFPS実測表示（v1.14.0で実装）：FiServiceがtimestats全体フレーム数から出力FPS（fpsOut）を算出し、オーバーレイとホームのメトリクスに「入力→出力」実測表示。測れない場合は従来の目標値表示にフォールバック。
+- 自動起動リスト対策（v1.14.0）：BootReceiverがQUICKBOOT_POWERONも受けるよう修正、自動起動設定の候補にcom.iqoo.secure AddWhiteListActivity追加。リスト表示自体は実機確認待ち。
+- v1.14.0実機確認待ち: 4タブUI・Dynamic Color・ダーク/ライト、オーバーレイ実測FPS（出力値がパネル表示と合うか）、自動起動リスト表示。

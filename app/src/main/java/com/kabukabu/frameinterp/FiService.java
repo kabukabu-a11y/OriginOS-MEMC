@@ -61,7 +61,7 @@ public class FiService extends IFiService.Stub {
     private volatile boolean measure = false;
     private volatile String fgHint = "";
     private volatile long fgHintAt = 0;
-    private volatile int lastFps = -1, cpuTemp = -1, gpuTemp = -1;
+    private volatile int lastFps = -1, lastFpsOut = -1, cpuTemp = -1, gpuTemp = -1;
     private volatile long autoSince = 0;
     private volatile boolean timestatsOn = false;
     private boolean configured = false;
@@ -334,7 +334,7 @@ public class FiService extends IFiService.Stub {
             o.put("auto", cur != null && cur.auto());
             o.put("autoPending", autoSince != 0);
             o.put("paused", paused); o.put("battery", temp);
-            o.put("fps", lastFps);
+            o.put("fps", lastFps); o.put("fpsOut", lastFpsOut);
             o.put("cpuTemp", cpuTemp); o.put("gpuTemp", gpuTemp);
             o.put("fi", get("system", "gamecube_frame_interpolation"));
             o.put("gpu", get("global", "gpu_memc_frame_rate"));
@@ -756,7 +756,7 @@ public class FiService extends IFiService.Stub {
         } else {
             exec("dumpsys", "SurfaceFlinger", "--timestats", "-disable");
             fpsSince = 0;
-            lastFps = -1;
+            lastFps = -1; lastFpsOut = -1;
         }
     }
 
@@ -785,6 +785,9 @@ public class FiService extends IFiService.Stub {
         }
         int frames = best >= 0 ? best : global;
         lastFps = frames < 0 ? -1 : (int) Math.round(frames / sec);
+        // Global timestats frames include the MEMC output presented to the
+        // display, so this is the measured output FPS (input is lastFps).
+        lastFpsOut = global < 0 ? -1 : (int) Math.round(global / sec);
         return lastFps;
     }
 
