@@ -564,6 +564,23 @@ class MainActivity : Activity() {
             addView(sectionHeader(tr("補間・画質", "Interpolation & quality")))
             addView(switchRow("hzLock", false,
                 tr("補間中はリフレッシュレートも固定（vivo HiHz統合）", "Lock refresh rate during interpolation (vivo HiHz built in)")))
+            // Hz auto-avoid memory must be clearable, or an avoided game
+            // could never get its Hz lock back.
+            val hzAvoidBtn = outlinedButton("") {}
+            fun hzAvoidLabel() {
+                val n = prefs.all.keys.count { it.startsWith("hzAvoid_") }
+                hzAvoidBtn.text = tr("Hz固定の自動回避をリセット", "Reset Hz lock auto-avoid") +
+                    if (n > 0) " ($n)" else ""
+            }
+            hzAvoidLabel()
+            hzAvoidBtn.setOnClickListener {
+                val ed = prefs.edit().remove("hzAvoidSeenAt")
+                for (k in prefs.all.keys) if (k.startsWith("hzAvoid_")) ed.remove(k)
+                ed.apply(); hzAvoidLabel()
+                WatchService.push(this@MainActivity)
+                toast(tr("Hz固定の自動回避をリセットした", "Hz lock auto-avoid reset"))
+            }
+            addView(hzAvoidBtn)
             addView(switchRow("sr", false, tr("超解像（SR）もON（アプリ別設定が優先）", "Also turn on super resolution (per-app setting wins)")))
             addView(switchRow("ecoRewrite", true,
                 tr("ecosystemのswitchStateを3に書き換える（補間が戻される端末向け）",
@@ -1080,8 +1097,23 @@ class MainActivity : Activity() {
             append(tr("モード: ", "Mode: ")).append(mode).append("\n\n")
             append(diagText())
         }
+        // Full diagnostics go to the clipboard: Japanese text expands
+        // ~9x when percent-encoded, so a 6000-char body made a ~54KB
+        // URL that GitHub refuses. The URL carries only a short
+        // template; the user pastes the diagnostics into it.
+        copy(body)
+        toast(tr("診断情報をコピーした。Issue本文に貼り付けてね",
+            "Diagnostics copied. Paste them into the issue body"))
+        val shortBody = buildString {
+            append(tr("効いた / 効かない: ", "Works / does not work: ")).append("\n")
+            append(tr("機種: ", "Device: ")).append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n")
+            append(tr("ゲーム: ", "Game: ")).append(game).append("\n")
+            append(tr("モード: ", "Mode: ")).append(mode).append("\n\n")
+            append(tr("（診断情報はクリップボードから貼り付け）",
+                "(paste the diagnostics from the clipboard here)"))
+        }
         val url = "https://github.com/kabukabu-a11y/OriginOS-MEMC/issues/new?title=" +
-            Uri.encode(title) + "&body=" + Uri.encode(body.take(6000))
+            Uri.encode(title) + "&body=" + Uri.encode(shortBody)
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 
@@ -1114,9 +1146,11 @@ class MainActivity : Activity() {
     }
 
     private fun conflictApps(): List<String> {
+        // Real applicationIds (checked in each project's build.gradle):
+        // SolCube = dev.suite, vivo HiHz = jp.androplus.vivohz.
         val candidates = listOf(
-            "dev.suite.sugar" to "SolCube", "dev.suite.kabu" to "SolCube",
-            "org.androplus.vivohighrefresh" to "vivo HiHz", "com.androplus.vivohighrefresh" to "vivo HiHz")
+            "dev.suite" to "SolCube",
+            "jp.androplus.vivohz" to "vivo HiHz")
         return candidates.filter { (pkg, _) ->
             try { packageManager.getApplicationInfo(pkg, 0); true } catch (_: Exception) { false }
         }.map { it.second }.distinct()
@@ -1380,8 +1414,7 @@ class MainActivity : Activity() {
                             tr(" が入っている。補間やHz固定が上書きされるので、止めてから使ってね。",
                                " is installed. It can overwrite interpolation / Hz lock, so stop it first.")))
                         body.addView(outlinedButton(tr("競合アプリの設定を開く", "Open conflicting app settings")) {
-                            val pkg = listOf("dev.suite.sugar", "dev.suite.kabu",
-                                "org.androplus.vivohighrefresh", "com.androplus.vivohighrefresh")
+                            val pkg = listOf("dev.suite", "jp.androplus.vivohz")
                                 .firstOrNull { try { packageManager.getApplicationInfo(it, 0); true } catch (_: Exception) { false } }
                             if (pkg != null) startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.fromParts("package", pkg, null)))

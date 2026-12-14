@@ -31,11 +31,17 @@ object Watchdog {
     fun schedule(c: Context) {
         try {
             val am = c.getSystemService(AlarmManager::class.java) ?: return
-            am.setAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + INTERVAL_MS,
-                pending(c)
-            )
+            val at = SystemClock.elapsedRealtime() + INTERVAL_MS
+            // SCHEDULE_EXACT_ALARM is declared, so use it when granted
+            // (API 31+ it is not automatic); otherwise inexact is fine
+            // for a 15-minute backstop.
+            if (android.os.Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending(c))
+            } else {
+                am.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending(c))
+            }
         } catch (_: Exception) {}
     }
 

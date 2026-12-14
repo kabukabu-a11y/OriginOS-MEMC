@@ -166,6 +166,7 @@ class WatchService : Service() {
     private var lastConflictPid = 0
     private var lastNotifiedMode = ""
     private var lastHotGuardPid = 0
+    private var messageHoldUntil = 0L
     private var lastOverlayLand: Boolean? = null
 
     private val conn = object : ServiceConnection {
@@ -418,7 +419,12 @@ class WatchService : Service() {
     }
 
     private fun reset() {
-        Config.prefs(this).edit().putInt("manualHz", 0).apply()
+        // Reset also forgets Hz auto-avoid memory, otherwise an avoided
+        // game could never get its Hz lock back.
+        val p = Config.prefs(this)
+        val ed = p.edit().putInt("manualHz", 0).remove("hzAvoidSeenAt")
+        for (k in p.all.keys) if (k.startsWith("hzAvoid_")) ed.remove(k)
+        ed.apply()
         val s = service
         Thread {
             try { s?.reset() } catch (_: Exception) {}
@@ -518,17 +524,35 @@ class WatchService : Service() {
                 .setAutoCancel(true).build()
             getSystemService(NotificationManager::class.java).notify(3, n)
         }
-        if (o.optBoolean("compatMaybe")) message = tr("非対応端末の可能性（rmsが見つからない）",
+        // A held message (Hz auto-avoid) must not be overwritten by the
+        // routine status messages on the next 2s poll.
+        val hold = System.currentTimeMillis() < messageHoldUntil
+        if (!hold && o.optBoolean("compatMaybe")) message = tr("非対応端末の可能性（rmsが見つからない）",
             "Possibly unsupported device (no rms found)")
         val battMsg = tr("電池条件で停止中", "Paused (battery condition)")
-        if (o.optString("pauseReason") == "battery") message = battMsg
-        else if (o.optString("pauseReason") == "hotGuard")
-            message = tr("高温停止（再開しない）", "Hot stop (no resume)")
-        else if (message == battMsg) message = tr("稼働中", "Running")
+        if (!hold) {
+            if (o.optString("pauseReason") == "battery") message = battMsg
+            else if (o.optString("pauseReason") == "hotGuard")
+                message = tr("高温停止（再開しない）", "Hot stop (no resume)")
+            else if (message == battMsg) message = tr("稼働中", "Running")
+        }
+        // Apply each auto-avoid event once, keyed by its timestamp: if
+        // the user clears the memory in the UI, the still-reported pkg
+        // must not be written straight back on the next poll.
         val hzAv = o.optString("hzAvoided")
-        if (hzAv.isNotEmpty() && !p.getBoolean("hzAvoid_" + hzAv, false)) {
-            p.edit().putBoolean("hzAvoid_" + hzAv, true).apply()
+        val hzAvAt = o.optLong("hzAvoidedAt")
+        if (hzAv.isNotEmpty() && hzAvAt != 0L && hzAvAt != p.getLong("hzAvoidSeenAt", 0)) {
+            p.edit().putBoolean("hzAvoid_" + hzAv, true)
+                .putLong("hzAvoidSeenAt", hzAvAt).apply()
             message = tr("Hz固定で出力が下がったため、このゲームではHz固定を外して覚えた", "Hz lock lowered output, so it is now avoided for this game")
+            messageHoldUntil = System.currentTimeMillis() + 30000
+            val n = Notification.Builder(this, "fi").also { channel() }
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(tr("Hz固定を自動回避", "Hz lock auto-avoided"))
+                .setContentText(message)
+                .setAutoCancel(true).build()
+            getSystemService(NotificationManager::class.java).notify(9, n)
+            push(this)
         }
         val cfgErr = o.optString("configError")
         if (cfgErr.isNotEmpty()) message = tr("設定エラー: ", "Config error: ") + cfgErr

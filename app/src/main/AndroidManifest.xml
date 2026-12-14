@@ -24,6 +24,8 @@
         <package android:name="com.vivo.abe" />
         <package android:name="com.iqoo.powersaving" />
         <package android:name="com.vivo.pem" />
+        <package android:name="dev.suite" />
+        <package android:name="jp.androplus.vivohz" />
     </queries>
     <application
         android:label="OriginOS-MEMC"
@@ -59,7 +61,6 @@
                 <action android:name="android.intent.action.USER_UNLOCKED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="android.intent.action.USER_PRESENT" />
                 <action android:name="android.intent.action.TIME_SET" />
             </intent-filter>
         </receiver>

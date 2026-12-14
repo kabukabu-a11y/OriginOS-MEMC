@@ -138,9 +138,19 @@ public class FiService extends IFiService.Stub {
     private volatile int ineffectiveSamples = 0;
     private volatile boolean maybeIneffective = false;
     private volatile String hzAvoidedPkg = "";
+    private volatile long hzAvoidedAt = 0;
+    // Hz auto-avoid phases: 0 idle, 1 probing baseline (interpolation on,
+    // Hz lock NOT yet voted), 2 checking after locking, 3 done this session.
+    // The baseline must be measured with interpolation running but no Hz
+    // lock; taking lastFpsOut at fiOn() time gave -1 (overlay off), the
+    // pre-interpolation output, or a stale value from the previous game.
+    private volatile int hzPhase = 0;
     private volatile int hzBaselineOut = -1;
+    private volatile long hzProbeUntil = 0, hzProbeCollectFrom = 0;
+    private volatile int hzBaseSum = 0, hzBaseCount = 0;
     private volatile long hzCheckUntil = 0;
     private volatile int hzDropSamples = 0;
+    private volatile boolean ecoRestoring = false;
     private volatile int prevFpsOut = -1;
 
     public FiService() {}
@@ -204,6 +214,17 @@ public class FiService extends IFiService.Stub {
                     pauseReason = ""; autoSince = 0; autoBackground = false; pendingUntil = 0;
                     battLowered = false; chargeModeOn = false; srOnce = -1; hzOnce = -1;
                     throttled = false; preThrottleSrc = 0; preThrottleDst = 0; }
+            }
+            // Hz auto-avoid cleared from the UI while this game is running:
+            // forget the session override so the lock (and its probe) can
+            // run again instead of staying off until the next game.
+            if (cur != null && cur.hzAvoid && pid != 0) {
+                for (Game x : g) if (x.pkg.equals(cur.pkg) && !x.hzAvoid) {
+                    cur.hzAvoid = false; hzOnce = -1; hzPhase = 0;
+                    hzAvoidedPkg = ""; hzAvoidedAt = 0;
+                    if (!paused && !screenOff && src > 0) fiOn();
+                    break;
+                }
             }
             if (loop == null) { loop = new Thread(this::run, "fi-loop"); loop.start(); }
             configError = "";
@@ -296,8 +317,11 @@ public class FiService extends IFiService.Stub {
         synchronized (lock) {
             boolean locked = hzOnce >= 0 ? hzOnce == 1 : (hzLock || hz > 0);
             hzOnce = locked ? 0 : 1;
+            // Manual toggle is the user's explicit choice: never run the
+            // auto-avoid probe/check against it.
+            hzPhase = 0; hzCheckUntil = 0; hzDropSamples = 0;
             if (pid != 0 && !paused && !screenOff) {
-                if (hzOnce == 1) { hzBaselineOut = lastFpsOut; hzCheckUntil = System.currentTimeMillis() + 20000; hzDropSamples = 0; voteHz(hz > 0 ? hz : (dst > 0 ? dst : 120)); } else Rms.release();
+                if (hzOnce == 1) voteHz(hz > 0 ? hz : (dst > 0 ? dst : 120)); else Rms.release();
             }
         }
     }
@@ -373,6 +397,10 @@ public class FiService extends IFiService.Stub {
         restoreSnapshot();
         Rms.forceRelease();
         conflictCount = 0;
+        hzAvoidedPkg = ""; hzAvoidedAt = 0; hzPhase = 0; hzCheckUntil = 0;
+        hzBaselineOut = -1; hzDropSamples = 0;
+        lastFps = -1; lastFpsOut = -1; prevFpsOut = -1;
+        ineffectiveSamples = 0; maybeIneffective = false;
       }
     }
 
@@ -418,6 +446,7 @@ public class FiService extends IFiService.Stub {
             o.put("memcEffective", get("system", "gamecube_memc_effective"));
             o.put("maybeIneffective", maybeIneffective);
             o.put("hzAvoided", hzAvoidedPkg);
+            o.put("hzAvoidedAt", hzAvoidedAt);
             o.put("official", officialPkgs.contains(pkg));
             o.put("officialPkgs", String.join(",", officialPkgs));
             synchronized (overwriteHistory) { o.put("overwriteHistory", String.join("\n", overwriteHistory)); }
@@ -605,12 +634,17 @@ public class FiService extends IFiService.Stub {
                 if (e != null && pkg.equals(e.optString("pkg"))) { entry = e; break; }
             }
             Map<String, Integer> orig = ecoOriginals.computeIfAbsent(ns, k -> new HashMap<>());
-            if (!orig.containsKey(pkg)) {
+            // Only a revert after we already applied 3 counts as an
+            // overwrite. The first rewrite (original just snapshotted,
+            // e.g. ZZZ's -1) and the re-apply after our own restore are
+            // our own writes and must not pollute the history.
+            boolean hadOriginal = orig.containsKey(pkg);
+            if (!hadOriginal) {
                 if (raw == null) ecoKeyAbsent.add(ns);
                 orig.put(pkg, entry == null ? null : entry.optInt("switchState", -1));
             }
             if (entry != null && entry.optInt("switchState", -1) == 3) return true;
-            if (entry != null && pid != 0) recordOverwrite("ecosystem", "3", String.valueOf(entry.optInt("switchState", -1)));
+            if (entry != null && pid != 0 && hadOriginal) recordOverwrite("ecosystem", "3", String.valueOf(entry.optInt("switchState", -1)));
             if (entry == null) { entry = new JSONObject().put("pkg", pkg); a.put(entry); }
             entry.put("switchState", 3);
             put(ns, ECO_KEY, a.toString());
@@ -622,6 +656,7 @@ public class FiService extends IFiService.Stub {
      *  we created). Called from restoreSnapshot(), so stop/reset/destroy
      *  and every fiOff() restore it. Never throws. */
     private void restoreEcosystem() {
+        ecoRestoring = true;
         try {
             loadEcoSnapshot();
             if (ecoOriginals.isEmpty()) return;
@@ -664,6 +699,7 @@ public class FiService extends IFiService.Stub {
             ecoState = -999; ecoNs = ""; ecoCheckedFor = "";
             saveEcoSnapshot();
         } catch (Throwable ignored) {}
+        finally { ecoRestoring = false; }
     }
 
     /** Read the current pkg's switchState for diagnostics. */
@@ -716,6 +752,13 @@ public class FiService extends IFiService.Stub {
                             String v = get("global", "gpu_memc_frame_rate");
                             if (!gpuValue().equals(v)) recordOverwrite("gpu", gpuValue(), v);
                         } else if (u.contains("ecosystem")) {
+                            // Ignore our own restore writes: only record
+                            // while we still hold an applied original.
+                            if (ecoRestoring) return;
+                            boolean applied = false;
+                            for (Map<String, Integer> m : ecoOriginals.values())
+                                if (m.containsKey(pkg)) { applied = true; break; }
+                            if (!applied) return;
                             refreshEcoState();
                             if (ecoState != 3 && ecoState != -999) recordOverwrite("ecosystem", "3", String.valueOf(ecoState));
                         }
@@ -841,11 +884,35 @@ public class FiService extends IFiService.Stub {
             put("global", "gpu_memc_frame_rate", gpuValue());
         }
         boolean lockHz = hzOnce >= 0 ? hzOnce == 1 : ((hzLock || hz > 0) && !(cur != null && cur.hzAvoid));
-        if (lockHz && hzCheckUntil == 0) { hzBaselineOut = lastFpsOut; hzCheckUntil = System.currentTimeMillis() + 20000; hzDropSamples = 0; }
-        if (lockHz) voteHz(hz > 0 ? hz : dst); else if (hzOnce == 0) Rms.release();
+        if (hzOnce >= 0) {
+            // Manual override: vote/release directly, no auto-avoid.
+            hzPhase = 0; hzCheckUntil = 0;
+            if (lockHz) voteHz(hz > 0 ? hz : dst); else Rms.release();
+        } else if (lockHz) {
+            if (hzPhase == 0) {
+                // Probe first: interpolation on, Hz lock withheld for a
+                // few seconds while readFps() measures the baseline
+                // output; the lock is voted only after that.
+                hzPhase = 1;
+                long now = System.currentTimeMillis();
+                hzProbeCollectFrom = now + 1500;
+                hzProbeUntil = now + 5000;
+                hzBaseSum = 0; hzBaseCount = 0; hzBaselineOut = -1;
+                hzDropSamples = 0;
+                Rms.release();
+                setTimestats(true); fpsSince = System.nanoTime();
+            } else if (hzPhase == 2 || hzPhase == 3) {
+                voteHz(hz > 0 ? hz : dst);
+            }
+            // phase 1: still probing, keep the lock withheld
+        } else {
+            hzPhase = 0; hzCheckUntil = 0;
+        }
         if (srFor()) { put("system", "vivo_sr_status", "2"); put("global", "vsr_value_from_gamecube", "1"); }
     }
     private void fiOff() { ineffectiveSamples = 0; maybeIneffective = false; hzCheckUntil = 0;
+        hzPhase = 0; hzBaselineOut = -1; hzDropSamples = 0;
+        lastFpsOut = -1; prevFpsOut = -1;
         if (fiSince > 0) { fiMillis += System.currentTimeMillis() - fiSince; fiSince = 0; }
         put("system", "gamecube_frame_interpolation", "0:-1:" + pid + ":0:0");
         put("global", "gpu_memc_frame_rate", gpuPkg() + "_0_" + pid + "_0_-1_-1_-1");
@@ -919,26 +986,49 @@ public class FiService extends IFiService.Stub {
         int cap = Math.max(dst, panelHz);
         int outFps = global < 0 ? -1 : (int) Math.round(global / sec);
         if (cap > 0 && outFps > cap + 25) outFps = prevFpsOut;
-        if (prevFpsOut > 0 && outFps > prevFpsOut + 60 && cap > 0 && outFps > cap + 10) outFps = prevFpsOut;
         lastFps = inFps;
         lastFpsOut = outFps;
         if (outFps > 0) prevFpsOut = outFps;
-        // B7: output staying at input level while interpolating.
-        if (pid != 0 && src > 0 && inFps > 0 && outFps > 0 && outFps <= inFps + 5) {
+        // B7: output staying at input level while interpolating. Only
+        // judge when the game's own layer was found: with the global
+        // fallback in==out by construction and the warning would stick.
+        if (best >= 0 && pid != 0 && src > 0 && inFps > 0 && outFps > 0 && outFps <= inFps + 5) {
             if (++ineffectiveSamples >= 5) maybeIneffective = true;
         } else { ineffectiveSamples = 0; maybeIneffective = false; }
-        // C11: Hz lock auto-avoid when output drops right after locking.
-        if (hzCheckUntil > 0 && System.currentTimeMillis() < hzCheckUntil
-                && hzBaselineOut > 30 && outFps > 0) {
-            if (outFps < hzBaselineOut * 0.85 && hzBaselineOut - outFps >= 12) {
-                if (++hzDropSamples >= 3) {
-                    hzCheckUntil = 0; hzDropSamples = 0;
-                    if (cur != null) cur.hzAvoid = true;
-                    hzAvoidedPkg = pkg;
-                    hzOnce = 0;
-                    Rms.release();
+        // C11: Hz lock auto-avoid. Phase 1 measures the baseline output
+        // with interpolation on but no Hz lock; only then is the lock
+        // voted and phase 2 watches for a drop against that baseline.
+        long nowMs = System.currentTimeMillis();
+        if (hzPhase == 1) {
+            if (best >= 0 && outFps > 30 && nowMs >= hzProbeCollectFrom) {
+                hzBaseSum += outFps; hzBaseCount++;
+            }
+            if (nowMs >= hzProbeUntil) {
+                hzBaselineOut = hzBaseCount > 0 ? hzBaseSum / hzBaseCount : -1;
+                if (hzBaselineOut > 30 && hzBaseCount >= 2) {
+                    hzPhase = 2; hzCheckUntil = nowMs + 20000; hzDropSamples = 0;
+                } else {
+                    // No usable baseline (overlay/layer missing, low fps):
+                    // lock without checking rather than never locking.
+                    hzPhase = 3;
                 }
-            } else hzDropSamples = 0;
+                voteHz(hz > 0 ? hz : dst);
+            }
+        } else if (hzPhase == 2) {
+            if (nowMs >= hzCheckUntil) {
+                hzPhase = 3; hzCheckUntil = 0; hzDropSamples = 0;
+            } else if (best >= 0 && hzBaselineOut > 30 && outFps > 0) {
+                if (outFps < hzBaselineOut * 0.85 && hzBaselineOut - outFps >= 12) {
+                    if (++hzDropSamples >= 3) {
+                        hzPhase = 3; hzCheckUntil = 0; hzDropSamples = 0;
+                        if (cur != null) cur.hzAvoid = true;
+                        hzAvoidedPkg = pkg;
+                        hzAvoidedAt = nowMs;
+                        hzOnce = 0;
+                        Rms.release();
+                    }
+                } else hzDropSamples = 0;
+            }
         }
         return lastFps;
     }
@@ -1059,6 +1149,10 @@ public class FiService extends IFiService.Stub {
         paused = false; pauseReason = "";
         throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
         srOnce = -1; hzOnce = -1;
+        hzPhase = 0; hzCheckUntil = 0; hzBaselineOut = -1; hzDropSamples = 0;
+        hzAvoidedPkg = ""; hzAvoidedAt = 0;
+        lastFps = -1; lastFpsOut = -1; prevFpsOut = -1;
+        ineffectiveSamples = 0; maybeIneffective = false;
         return 500;
     }
 
@@ -1078,6 +1172,10 @@ public class FiService extends IFiService.Stub {
             pendingUntil = 0; battLowered = false; chargeModeOn = false;
             paused = false; pauseReason = ""; throttled = false; preThrottleSrc = 0; preThrottleDst = 0;
             srOnce = -1; hzOnce = -1;
+            hzPhase = 0; hzCheckUntil = 0; hzBaselineOut = -1; hzDropSamples = 0;
+            hzAvoidedPkg = ""; hzAvoidedAt = 0;
+            lastFps = -1; lastFpsOut = -1; prevFpsOut = -1;
+            ineffectiveSamples = 0; maybeIneffective = false;
             if (skipPid != 0 && !new File("/proc/" + skipPid).isDirectory()) skipPid = 0;
             if (screenOff) return 3000;
             String curGame = get("secure", "current_game_package");
@@ -1245,7 +1343,7 @@ public class FiService extends IFiService.Stub {
             }
             return 3000;
         }
-        if ((measure || hzCheckUntil > System.currentTimeMillis()) && n % 2 == 0) readFps();
+        if ((measure || hzPhase == 1 || hzPhase == 2) && n % 2 == 0) readFps();
         if (n % 10 == 1) {
             int t = readTemp();
             if (t > maxTemp) maxTemp = t;
@@ -1254,7 +1352,7 @@ public class FiService extends IFiService.Stub {
             // is opt-in (sessionFps); the overlay path already measures.
             if (measure) { if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; } }
             else if (sessionFps) { readFps(); if (lastFps > 0) { fpsSum += lastFps; fpsSamples++; } }
-            else if (autoSince == 0) setTimestats(false);
+            else if (autoSince == 0 && hzPhase != 1 && hzPhase != 2) setTimestats(false);
             // 30s temperature/FPS series for the play record.
             long nowMs = System.currentTimeMillis();
             if (sessionStart > 0 && nowMs - lastSeriesAt >= 30000) {
