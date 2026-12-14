@@ -441,8 +441,8 @@ class MainActivity : Activity() {
             addView(filledButton(tr("アプリを追加", "Add app")) { pickApp() })
             addView(tonalButton(tr("プリセットを追加（人気ゲーム）", "Add presets (popular games)")) { addPresets() })
             addView(labelText(tr(
-                "原神 / ゼンゼロ / スターレイル / 鳴潮 / ブルアカ / ウマ娘 / FGO / モンスト / ブロスタ / クラロワ / PUBG / CoD Mobile など。インストール済みのものだけ追加する。",
-                "Genshin, Zenless Zone Zero, Honkai: Star Rail, Wuthering Waves, Blue Archive, Uma Musume, FGO, Monster Strike, Brawl Stars, Clash Royale, PUBG, CoD Mobile and more. Only installed games are added."), 13f, sub = true))
+                "原神 / ゼンゼロ / スターレイル / 鳴潮 / 学マス / 白銀の城 / アークナイツ / ブルアカ / ウマ娘 / FGO / モンスト / ブロスタ / クラロワ / PUBG / CoD Mobile など人気ゲーム52件。インストール済みのものだけ追加する。",
+                "Genshin, Zenless Zone Zero, Honkai: Star Rail, Wuthering Waves, Gakuen Idolmaster, Silver Palace, Arknights, Blue Archive, Uma Musume, FGO, Monster Strike, Brawl Stars, Clash Royale, PUBG, CoD Mobile and 52 popular games in total. Only installed games are added."), 13f, sub = true))
         })
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         page.addView(listBox)
@@ -1041,29 +1041,63 @@ class MainActivity : Activity() {
 
     private fun addPresets() {
         // Popular games with well-known package names; only installed ones
-        // are added. Heavy 3D titles get 45->90 / 60->120, lighter or
+        // are added (getApplicationInfo throws for the rest, skipped below).
+        // Cover-image titles and heavy 3D games are 60->120, lighter or
         // variable-fps titles get auto (-1) so the measured fps decides.
         val presets = listOf(
-            Triple("com.miHoYo.GenshinImpact", 45, 90),          // 原神 (global)
-            Triple("com.miHoYo.Yuanshen", 45, 90),               // 原神 (CN)
-            Triple("com.HoYoverse.Nap", 60, 120),                // ゼンゼロ
+            // 使い方記事カバーの8作（60->120）
+            Triple("com.miHoYo.GenshinImpact", 60, 120),          // 原神 (global)
+            Triple("com.miHoYo.Yuanshen", 60, 120),               // 原神 (CN)
             Triple("com.HoYoverse.hkrpgoversea", 60, 120),       // 崩壊：スターレイル (global)
             Triple("com.miHoYo.hkrpg", 60, 120),                 // 崩壊：スターレイル (CN)
+            Triple("com.HoYoverse.Nap", 60, 120),                // ゼンゼロ
+            Triple("com.bandainamcoent.idolmaster_gakuen", 60, 120), // 学園アイドルマスター
+            Triple("com.elementagames.silverpalace.google", 60, 120), // 白銀の城
             Triple("com.kurogame.wutheringwaves.global", 60, 120), // 鳴潮
+            Triple("com.YoStarJP.Arknights", 60, 120),           // アークナイツ (JP)
+            Triple("com.YoStarEN.Arknights", 60, 120),           // アークナイツ (global)
+            // 人気ゲーム幅広く
             Triple("com.YostarJP.BlueArchive", 60, 120),         // ブルアカ (JP)
             Triple("com.nexon.bluearchive", 60, 120),            // ブルアカ (global)
             Triple("jp.co.cygames.umamusume", -1, 0),            // ウマ娘
             Triple("com.aniplex.fategrandorder", 30, 60),        // FGO (JP)
             Triple("jp.co.mixi.monsterstrike", 60, 120),         // モンスト
+            Triple("jp.gungho.pad", 60, 120),                    // パズドラ
+            Triple("com.sega.pjsekai", 60, 120),                 // プロセカ
+            Triple("jp.colopl.wcat", 60, 120),                   // 白猫プロジェクト
+            Triple("jp.co.ponos.battlecats", 30, 60),            // にゃんこ大戦争
+            Triple("com.linecorp.LGTMTM", 60, 120),              // ツムツム
+            Triple("jp.wfs.heavenburnsred", 60, 120),            // ヘブバン
+            Triple("com.YoStarJP.AzurLane", 60, 120),            // アズールレーン (JP)
+            Triple("com.YoStarEN.AzurLane", 60, 120),            // アズールレーン (global)
+            Triple("com.hottagames.hotta.gp", 60, 120),          // 幻塔
+            Triple("com.kurogame.gplay.punishing.grayraven.en", 60, 120), // パニグレ
+            Triple("com.netmarble.sololv", 60, 120),             // 俺だけレベルアップな件
             Triple("com.supercell.brawlstars", 60, 120),         // ブロスタ
             Triple("com.supercell.clashroyale", 60, 120),        // クラロワ
             Triple("com.supercell.clashofclans", 60, 120),       // クラクラ
             Triple("com.tencent.ig", 60, 120),                   // PUBG Mobile
             Triple("com.pubg.krmobile", 60, 120),                // PUBG Mobile (KR/JP)
             Triple("com.activision.callofduty.shooter", 60, 120),// CoD Mobile
+            Triple("com.netease.g93na", 60, 120),                // 荒野行動
+            Triple("com.dts.freefireth", 60, 120),               // Free Fire
+            Triple("com.dts.freefiremax", 60, 120),              // Free Fire MAX
+            Triple("com.mobile.legends", 60, 120),               // Mobile Legends
+            Triple("com.riotgames.league.wildrift", 60, 120),    // ワイルドリフト
+            Triple("com.riotgames.tft", 60, 120),                // TFT
+            Triple("com.blizzard.wtcg.hearthstone", 60, 120),    // ハースストーン
+            Triple("com.netease.idv.googleplay", 60, 120),       // 第五人格 (global)
+            Triple("com.netease.idv.jp", 60, 120),               // 第五人格 (JP)
+            Triple("com.axlebolt.standoff2", 60, 120),           // Standoff 2
+            Triple("jp.konami.pesam", 60, 120),                  // eFootball
             Triple("com.nianticlabs.pokemongo", -1, 0),          // Pokémon GO
+            Triple("com.nianticlabs.monsterhunter", -1, 0),      // モンハンNow
+            Triple("com.square_enix.android_googleplay.dqwalkj", -1, 0), // ドラクエウォーク
             Triple("com.mojang.minecraftpe", 60, 120),           // Minecraft
-            Triple("com.roblox.client", 60, 120)                 // Roblox
+            Triple("com.roblox.client", 60, 120),                // Roblox
+            Triple("com.gameloft.android.ANMP.GloftA9HM", 60, 120), // Asphalt Legends
+            Triple("com.ea.games.r3_row", 60, 120),              // Real Racing 3
+            Triple("com.ea.game.nfs14_row", 60, 120)             // NFS No Limits
         )
         var added = 0
         for ((pkg, src, dst) in presets) {
