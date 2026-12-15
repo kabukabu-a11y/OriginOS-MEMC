@@ -75,6 +75,8 @@ Legend: ✅ = confirmed working · ⭕ = expected to work because a MEMC chip is
 | vivo V / T / Y series, iQOO Z series (OriginOS 7 models) | None announced | ❌ Probably does not work | No dedicated MEMC chip announced; not verified per model |
 | vivo X Fold6 / X Fold5 / X Fold3 Pro, vivo X300 FE, vivo X200 FE / X200T, vivo X100, iQOO 15T, vivo Pad6 Pro / iQOO Pad6 Pro | Unknown | ❓ Unverified | MEMC chip / Picasso stack presence unconfirmed |
 
+Note: an OS update may change the underlying behaviour and stop this from working, even on a device listed as ✅ above.
+
 If your device is not listed, or your result differs from this table, please open an Issue with the diagnostics copied from the app.
 
 ## Notes
@@ -179,6 +181,8 @@ OriginOS 7に対応しているだけでは補間は効きません。補間チ�
 | vivo X200 | なし | ❌ いけない | ゲームフレーム補間に非対応 |
 | vivo V / T / Yシリーズ、iQOO Zシリーズ（OriginOS 7対応機種） | 発表なし | ❌ いけない見込み | 専用補間チップの発表なし。機種ごとは未確認 |
 | vivo X Fold6 / X Fold5 / X Fold3 Pro、vivo X300 FE、vivo X200 FE / X200T、vivo X100、iQOO 15T、vivo Pad6 Pro / iQOO Pad6 Pro | 不明 | ❓ 未確認 | 補間チップ／Picasso系スタックの有無が未確認 |
+
+※OSアップデートで仕様が変わり、✅の機種でも使えなくなる可能性があります。
 
 表にない機種や、表と違う結果になった場合は、アプリの診断情報をコピーしてIssueで教えてください。
 
