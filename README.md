@@ -48,7 +48,7 @@ Token authentication is used instead of a permission because Tasker/MacroDroid c
 
 OriginOS 7 eligibility alone does not mean interpolation works. The device also needs a MEMC chip (vivo V-series / iQOO Q-series) **and** the Picasso stack (libpicasso / jlogic / FrameInterConfigList) in its firmware. The app checks for the Picasso stack at startup and warns if it is missing.
 
-Legend: ✅ = tested by the developer · ⭕ = works per user report, or expected to work because a MEMC chip is equipped (not yet tested with this app) · ❌ = does not work · ❓ = unverified
+Legend: ✅ = confirmed working · ⭕ = expected to work because a MEMC chip is equipped (not yet tested with this app) · ❌ = does not work · ❓ = unverified
 
 | Device | MEMC chip | Interpolation | Basis |
 | --- | --- | --- | --- |
@@ -57,7 +57,7 @@ Legend: ✅ = tested by the developer · ⭕ = works per user report, or expecte
 | vivo X200 Pro | V3+ | ✅ Works | Confirmed working |
 | vivo X300 Ultra | VS1+ Pro | ✅ Works | Confirmed working |
 | iQOO Neo12 | Q3 | ✅ Works | Confirmed working |
-| iQOO Pad Pro 8.8 | — | ✅ Works | Confirmed working |
+| iQOO Pad Pro 8.8 | Q3 | ✅ Works | Confirmed working |
 | vivo X300 Pro | V3+ | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
 | iQOO 16 | Q4 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
 | iQOO 15 | Q3 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
@@ -153,7 +153,7 @@ Tasker/MacroDroidはカスタム権限を宣言できないため、権限では
 
 OriginOS 7に対応しているだけでは補間は効きません。補間チップ（vivo V系／iQOO Q系）に加えて、ファームウェアにPicasso系スタック（libpicasso / jlogic / FrameInterConfigList）が入っている必要があります。アプリは起動時にPicasso系スタックの有無を自動チェックし、無い端末では警告を出します。
 
-凡例：✅＝開発者が実機確認済み · ⭕＝ユーザーの動作報告あり、または補間チップ搭載のため効く見込み（このアプリでは未確認） · ❌＝効かない · ❓＝未確認
+凡例：✅＝動作確認済み · ⭕＝補間チップ搭載のため効く見込み（このアプリでは未確認） · ❌＝効かない · ❓＝未確認
 
 | 機種 | 補間チップ | 補間 | 根拠 |
 | --- | --- | --- | --- |
@@ -162,7 +162,7 @@ OriginOS 7に対応しているだけでは補間は効きません。補間チ�
 | vivo X200 Pro | V3+ | ✅ いける | 動作確認済み |
 | vivo X300 Ultra | VS1+ Pro | ✅ いける | 動作確認済み |
 | iQOO Neo12 | Q3 | ✅ いける | 動作確認済み |
-| iQOO Pad Pro 8.8 | — | ✅ いける | 動作確認済み |
+| iQOO Pad Pro 8.8 | Q3 | ✅ いける | 動作確認済み |
 | vivo X300 Pro | V3+ | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
 | iQOO 16 | Q4 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
 | iQOO 15 | Q3 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
