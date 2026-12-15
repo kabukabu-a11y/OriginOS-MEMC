@@ -57,6 +57,7 @@ Legend: ✅ = tested by the developer · ⭕ = works per user report, or expecte
 | vivo X200 Pro | V3+ | ✅ Works | Confirmed working |
 | vivo X300 Ultra | VS1+ Pro | ✅ Works | Confirmed working |
 | iQOO Neo12 | Q3 | ✅ Works | Confirmed working |
+| iQOO Pad Pro 8.8 | — | ✅ Works | Confirmed working |
 | vivo X300 Pro | V3+ | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
 | iQOO 16 | Q4 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
 | iQOO 15 | Q3 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
@@ -161,6 +162,7 @@ OriginOS 7に対応しているだけでは補間は効きません。補間チ�
 | vivo X200 Pro | V3+ | ✅ いける | 動作確認済み |
 | vivo X300 Ultra | VS1+ Pro | ✅ いける | 動作確認済み |
 | iQOO Neo12 | Q3 | ✅ いける | 動作確認済み |
+| iQOO Pad Pro 8.8 | — | ✅ いける | 動作確認済み |
 | vivo X300 Pro | V3+ | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
 | iQOO 16 | Q4 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
 | iQOO 15 | Q3 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
