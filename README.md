@@ -44,6 +44,38 @@ Token authentication is used instead of a permission because Tasker/MacroDroid c
 - Tested on iQOO Pad Ultra and iQOO 15 Ultra
 - [Shizuku](https://shizuku.rikka.app/) running, or root (root mode in the app settings)
 
+## Device compatibility (OriginOS 7 devices)
+
+OriginOS 7 eligibility alone does not mean interpolation works. The device also needs a MEMC chip (vivo V-series / iQOO Q-series) **and** the Picasso stack (libpicasso / jlogic / FrameInterConfigList) in its firmware. The app checks for the Picasso stack at startup and warns if it is missing.
+
+Legend: ✅ = tested by the developer · ⭕ = works per user report, or expected to work because a MEMC chip is equipped (not yet tested with this app) · ⚠️ = problem reported · ❌ = does not work · ❓ = unverified
+
+| Device | MEMC chip | Interpolation | Basis |
+| --- | --- | --- | --- |
+| iQOO Pad Ultra | Q4 | ✅ Works | Tested by the developer |
+| iQOO 15 Ultra | Q3 | ✅ Works | Tested by the developer |
+| vivo X200 Pro | V3+ | ⭕ Works (reported) | User report (Netflix) |
+| vivo X300 Pro | V3+ | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| iQOO 16 | Q4 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| iQOO 15 | Q3 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| iQOO 15R | Q2 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| iQOO 13 | Q2 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| iQOO Neo11 / Neo11 Ultimate Edition | Q2 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| iQOO Neo10 / Neo10 Pro / Neo10 Pro+ | Q2 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| iQOO 12 / 12 Pro | Q1 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| iQOO Neo9 series | Q1 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| vivo X200 Ultra | V3+ | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| vivo X100 Pro | V3 | ⭕ Expected to work | Official game frame interpolation support; not yet tested with this app |
+| iQOO Neo12 | Q3 | ⚠️ Problem reported | User report: interpolation barely engages (possible conflict with SolCube; under investigation) |
+| vivo X300 | — (no Picasso stack) | ❌ Does not work | Tested by the developer: values can be written and Hz lock works, but interpolation does not engage |
+| vivo S50 Pro Mini | — (no Picasso stack) | ❌ Does not work | Tested by the developer: Picasso stack absent from the firmware |
+| vivo X200 | — | ❌ Does not work | No game frame interpolation support |
+| vivo V / T / Y series, iQOO Z series (OriginOS 7 models) | None announced | ❌ Probably does not work | No dedicated MEMC chip announced; not verified per model |
+| vivo X300 Ultra | VS1+ Pro (imaging) | ❓ Unverified | Presence of the Picasso stack unconfirmed |
+| vivo X Fold6 / X Fold5 / X Fold3 Pro, vivo X300 FE, vivo X200 FE / X200T, vivo X100, iQOO 15T, vivo Pad6 Pro / iQOO Pad6 Pro | Unknown | ❓ Unverified | MEMC chip / Picasso stack presence unconfirmed |
+
+If your device is not listed, or your result differs from this table, please open an Issue with the diagnostics copied from the app.
+
 ## Notes
 
 - Pre-release. Behaviour varies by device and OS version.
@@ -115,6 +147,38 @@ Tasker/MacroDroidはカスタム権限を宣言できないため、権限では
 - vivo / iQOO 端末（OriginOS、フレーム補間対応機種）
 - iQOO Pad Ultra と iQOO 15 Ultra で動作確認済み
 - [Shizuku](https://shizuku.rikka.app/) が起動していること（またはroot。アプリ設定のrootモード）
+
+## 対応機種表（OriginOS 7対応機種）
+
+OriginOS 7に対応しているだけでは補間は効きません。補間チップ（vivo V系／iQOO Q系）に加えて、ファームウェアにPicasso系スタック（libpicasso / jlogic / FrameInterConfigList）が入っている必要があります。アプリは起動時にPicasso系スタックの有無を自動チェックし、無い端末では警告を出します。
+
+凡例：✅＝開発者が実機確認済み · ⭕＝ユーザーの動作報告あり、または補間チップ搭載のため効く見込み（このアプリでは未確認） · ⚠️＝問題の報告あり · ❌＝効かない · ❓＝未確認
+
+| 機種 | 補間チップ | 補間 | 根拠 |
+| --- | --- | --- | --- |
+| iQOO Pad Ultra | Q4 | ✅ いける | 開発者が実機確認済み |
+| iQOO 15 Ultra | Q3 | ✅ いける | 開発者が実機確認済み |
+| vivo X200 Pro | V3+ | ⭕ いける（報告） | ユーザー報告（Netflix） |
+| vivo X300 Pro | V3+ | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| iQOO 16 | Q4 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| iQOO 15 | Q3 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| iQOO 15R | Q2 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| iQOO 13 | Q2 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| iQOO Neo11 / Neo11 Ultimate Edition | Q2 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| iQOO Neo10 / Neo10 Pro / Neo10 Pro+ | Q2 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| iQOO 12 / 12 Pro | Q1 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| iQOO Neo9シリーズ | Q1 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| vivo X200 Ultra | V3+ | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| vivo X100 Pro | V3 | ⭕ いける見込み | 公式にゲームフレーム補間対応。このアプリでは未確認 |
+| iQOO Neo12 | Q3 | ⚠️ 問題報告あり | ユーザー報告：補間がほぼ働かない（SolCubeとの競合の可能性あり、調査中） |
+| vivo X300 | なし（Picasso系スタック不在） | ❌ いけない | 開発者が実機確認済み：値は書けてHz固定のみ効き、補間は発動しない |
+| vivo S50 Pro Mini | なし（Picasso系スタック不在） | ❌ いけない | 開発者が実機確認済み：ファームウェアにPicasso系スタックがない |
+| vivo X200 | なし | ❌ いけない | ゲームフレーム補間に非対応 |
+| vivo V / T / Yシリーズ、iQOO Zシリーズ（OriginOS 7対応機種） | 発表なし | ❌ いけない見込み | 専用補間チップの発表なし。機種ごとは未確認 |
+| vivo X300 Ultra | VS1+ Pro（映像用） | ❓ 未確認 | Picasso系スタックの有無が未確認 |
+| vivo X Fold6 / X Fold5 / X Fold3 Pro、vivo X300 FE、vivo X200 FE / X200T、vivo X100、iQOO 15T、vivo Pad6 Pro / iQOO Pad6 Pro | 不明 | ❓ 未確認 | 補間チップ／Picasso系スタックの有無が未確認 |
+
+表にない機種や、表と違う結果になった場合は、アプリの診断情報をコピーしてIssueで教えてください。
 
 ## 注意
 
