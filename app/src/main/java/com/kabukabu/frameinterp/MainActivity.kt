@@ -350,7 +350,7 @@ class MainActivity : Activity() {
                         else { navTarget = currentTab.toFloat(); startNavSpring(nav) }
                     } else {
                         navDragging = false
-                        val idx = (lastX / tabW - 0.5f).let { kotlin.math.round(it) }
+                        val idx = kotlin.math.round(lastX / tabW - 0.5f).toInt()
                             .coerceIn(0, navLabels.size - 1)
                         if (idx != currentTab) selectTab(idx, pages, nav)
                         else { navTarget = currentTab.toFloat(); startNavSpring(nav) }
@@ -474,7 +474,7 @@ class MainActivity : Activity() {
                 }
                 navPos = navPos.coerceIn(-0.25f, (navLabels.size - 1).toFloat() + 0.25f)
                 layoutNavIndicator(nav)
-                styleNavLabels(kotlin.math.round(navPos).coerceIn(0, navLabels.size - 1))
+                styleNavLabels(kotlin.math.round(navPos).toInt().coerceIn(0, navLabels.size - 1))
                 val settled = kotlin.math.abs(navTarget - navPos) < 0.001f &&
                     kotlin.math.abs(navVel) < 0.01f &&
                     kotlin.math.abs(navPressTarget - navPress) < 0.001f &&
