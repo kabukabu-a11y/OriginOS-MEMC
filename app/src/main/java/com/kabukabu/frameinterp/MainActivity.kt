@@ -275,8 +275,16 @@ class MainActivity : Activity() {
             if (!glassOn) {
                 background = roundBg(alpha(blend(pal.card, pal.primary, 0.08f), 222), 31,
                     alpha(pal.outline, 140))
-                elevation = dp(8).toFloat()
             }
+            // Must sit above barGlass in Z order: barGlass carries
+            // elevation 8dp for its shadow, and Android draws
+            // elevated siblings above later-added ones regardless
+            // of add order, so with elevation 0 here the glass
+            // body covered the labels and pill and blurred them
+            // out (v1.17.3 bug, seen on device). Hiraku's glass
+            // view has no elevation at all; here the shadow is
+            // kept and the label layer is lifted one step above.
+            elevation = dp(9).toFloat()
             contentDescription = tabLabels.joinToString(" / ")
         }
         val indicator: View = if (glassOn) {
