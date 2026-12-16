@@ -4,3 +4,5 @@ app/build/
 local.properties
 *.jks
 *.keystore
+issue-state.json
+s50-settings-backup.json
