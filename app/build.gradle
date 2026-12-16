@@ -9,8 +9,8 @@ android {
         applicationId 'com.kabukabu.frameinterp'
         minSdk 26
         targetSdk 34
-        versionCode 35
-        versionName "1.17.2"
+        versionCode 36
+        versionName "1.17.3"
     }
     buildFeatures { aidl true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -21,4 +21,7 @@ dependencies {
     implementation 'dev.rikka.shizuku:provider:13.1.5'
     implementation 'com.github.topjohnwu.libsu:core:5.2.2'
     implementation 'com.github.topjohnwu.libsu:service:5.2.2'
+    // Hiraku's liquid-glass library (same version Hiraku pins;
+    // 1.0.4+ needs compileSdk 37). Runtime-gated to SDK 33+.
+    implementation 'com.qmdeve.liquidglass:core:1.0.3'
 }

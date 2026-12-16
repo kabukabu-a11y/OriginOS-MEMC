@@ -1,6 +1,5 @@
 package com.kabukabu.frameinterp
 
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -25,6 +24,10 @@ import android.view.ViewGroup
 import android.widget.*
 import com.kabukabu.frameinterp.Config.Entry
 import rikka.shizuku.Shizuku
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 
 class MainActivity : Activity() {
 
@@ -41,7 +44,18 @@ class MainActivity : Activity() {
     private var warnCard: LinearLayout? = null
     private var battCard: LinearLayout? = null
     private val checklistRefresh = mutableListOf<() -> Unit>()
-    private var navAnimator: ValueAnimator? = null
+    // Hiraku-style liquid glass bottom bar state (v1.17.3): one
+    // spring-driven position value in tab units, like Hiraku's
+    // Animatable; velocity feeds the squash, press feeds the lift.
+    private var navPos = 0f
+    private var navVel = 0f
+    private var navTarget = 0f
+    private var navPress = 1f
+    private var navPressVel = 0f
+    private var navPressTarget = 1f
+    private var navSpringRunning = false
+    private var navDragging = false
+    private var navInit = false
     private var warnDismissed = false
     private var setupOverlay: FrameLayout? = null
     private var setupBack: (() -> Unit)? = null
@@ -223,43 +237,147 @@ class MainActivity : Activity() {
         root.addView(content, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Floating pill navigation (Shizuku-Next style glass bar): a
-        // translucent pill floating over the page with a sliding indicator.
+        // Floating bottom bar, ported from Hiraku's liquid-glass
+        // tab bar (v1.17.3): on Android 13+ the bar body and the
+        // indicator pill are real LiquidGlassViews (QmDeve 1.0.3,
+        // the same library Hiraku uses) sampling the page content;
+        // the pill is carried by a critically damped spring
+        // (stiffness 1000), squashes with velocity and lifts on
+        // press, and a sideways drag makes it follow the finger.
+        // Below Android 13 (no AGSL) it falls back to the previous
+        // translucent pill styling with the same spring mechanics.
         val tabLabels = listOf(
             tr("ホーム", "Home"), tr("アプリ", "Apps"),
             tr("表示", "Display"), tr("設定", "Settings")
         )
-        val nav = FrameLayout(this).apply {
-            background = roundBg(alpha(blend(pal.card, pal.primary, 0.08f), 222), 32,
-                alpha(pal.outline, 140))
-            elevation = dp(8).toFloat()
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            clipToPadding = true
-            clipChildren = true
+        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val glassOn = Build.VERSION.SDK_INT >= 33
+        fun barParams() = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(62),
+            Gravity.BOTTOM).apply {
+            leftMargin = dp(20); rightMargin = dp(20); bottomMargin = dp(20)
         }
-        val indicator = View(this).apply {
-            background = roundBg(blend(pal.primaryContainer, 0xFF00BFA5.toInt(), 0.18f), 24)
+        var barGlass: LiquidGlassView? = null
+        if (glassOn) {
+            barGlass = LiquidGlassView(this).apply {
+                setCornerRadius(dp(31).toFloat())
+                setTintColorRed(((pal.card shr 16) and 0xFF) / 255f)
+                setTintColorGreen(((pal.card shr 8) and 0xFF) / 255f)
+                setTintColorBlue((pal.card and 0xFF) / 255f)
+                setTintAlpha(if (dark) 0.54f else 0.62f)
+                setBlurRadius(24f)
+                elevation = dp(8).toFloat()
+            }
+            root.addView(barGlass, barParams())
+        }
+        val nav = FrameLayout(this).apply {
+            if (!glassOn) {
+                background = roundBg(alpha(blend(pal.card, pal.primary, 0.08f), 222), 31,
+                    alpha(pal.outline, 140))
+                elevation = dp(8).toFloat()
+            }
+            contentDescription = tabLabels.joinToString(" / ")
+        }
+        val indicator: View = if (glassOn) {
+            LiquidGlassView(this).apply {
+                setCornerRadius(dp(27).toFloat())
+                // Hiraku's pill tuning: white at 0.10 alpha in dark;
+                // in light a white pill would vanish, so tint with
+                // the primary color instead.
+                val tint = if (dark) 0xFFFFFFFF.toInt() else pal.primary
+                setTintColorRed(((tint shr 16) and 0xFF) / 255f)
+                setTintColorGreen(((tint shr 8) and 0xFF) / 255f)
+                setTintColorBlue((tint and 0xFF) / 255f)
+                setTintAlpha(if (dark) 0.10f else 0.16f)
+                setBlurRadius(12f)
+                setRefractionHeight(dp(14).toFloat())
+                setRefractionOffset(-dp(20).toFloat())
+                setDispersion(0.2f)
+                isClickable = false
+                isFocusable = false
+            }
+        } else {
+            View(this).apply {
+                background = roundBg(blend(pal.primaryContainer, 0xFF00BFA5.toInt(), 0.18f), 27)
+            }
         }
         navIndicator = indicator
-        nav.addView(indicator, FrameLayout.LayoutParams(0, dp(48)))
+        nav.addView(indicator, FrameLayout.LayoutParams(0, dp(54)).apply {
+            topMargin = dp(4)
+        })
         val navRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        navLabels = tabLabels.mapIndexed { i, label ->
+        navLabels = tabLabels.map { label ->
             TextView(this).apply {
                 text = label; textSize = 13f; gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                setOnClickListener { selectTab(i, pages, nav) }
             }.also {
-                navRow.addView(it, LinearLayout.LayoutParams(0, dp(48), 1f))
+                navRow.addView(it, LinearLayout.LayoutParams(0, dp(62), 1f))
             }
         }
         nav.addView(navRow, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(nav, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM).apply {
-            leftMargin = dp(16); rightMargin = dp(16); bottomMargin = dp(28)
-        })
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // One gesture handler for the whole bar (Hiraku mechanics):
+        // tap selects, sideways drag follows the finger and the
+        // drop is judged by finger position, not pill position.
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var lastX = 0f
+        nav.setOnTouchListener { v, e ->
+            val tabW = if (navLabels.isEmpty()) 0f else v.width.toFloat() / navLabels.size
+            if (tabW <= 0f) return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.x; lastX = e.x; navDragging = false
+                    navPressTarget = 1.06f; startNavSpring(nav)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastX = e.x
+                    if (!navDragging && kotlin.math.abs(e.x - downX) > touchSlop) navDragging = true
+                    if (navDragging) {
+                        navTarget = (e.x / tabW - 0.5f).coerceIn(0f, (navLabels.size - 1).toFloat())
+                        startNavSpring(nav)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    navPressTarget = 1f
+                    if (!navDragging) {
+                        val idx = (downX / tabW).toInt().coerceIn(0, navLabels.size - 1)
+                        if (idx != currentTab) selectTab(idx, pages, nav)
+                        else { navTarget = currentTab.toFloat(); startNavSpring(nav) }
+                    } else {
+                        navDragging = false
+                        val idx = (lastX / tabW - 0.5f).let { kotlin.math.round(it) }
+                            .coerceIn(0, navLabels.size - 1)
+                        if (idx != currentTab) selectTab(idx, pages, nav)
+                        else { navTarget = currentTab.toFloat(); startNavSpring(nav) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    navPressTarget = 1f; navDragging = false
+                    navTarget = currentTab.toFloat(); startNavSpring(nav)
+                    true
+                }
+                else -> false
+            }
+        }
+        // Indicator width/position depend on the bar width; recompute
+        // on every layout (rotation, multi-window) instead of only
+        // in selectTab, which left it misplaced after resizes.
+        nav.addOnLayoutChangeListener { _, l, _, r, _, ol, _, orr, _ ->
+            if (r - l != orr - ol) layoutNavIndicator(nav)
+        }
+        root.addView(nav, barParams())
+        if (glassOn) {
+            root.post {
+                barGlass?.bind(content)
+                (indicator as? LiquidGlassView)?.bind(content)
+            }
+        }
 
         buildHome(pages[0])
         buildApps(pages[1])
@@ -289,8 +407,21 @@ class MainActivity : Activity() {
         prefs.edit().putInt("currentTab", i).apply()
         mainScroll?.scrollTo(0, 0)
         pages.forEachIndexed { j, p -> p.visibility = if (j == i) View.VISIBLE else View.GONE }
+        styleNavLabels(i)
+        navTarget = i.toFloat()
+        if (!navInit) {
+            // First placement: snap, never animate in from tab 0.
+            navInit = true
+            navPos = navTarget; navVel = 0f
+            nav.post { layoutNavIndicator(nav) }
+        } else {
+            startNavSpring(nav)
+        }
+    }
+
+    private fun styleNavLabels(selected: Int) {
         navLabels.forEachIndexed { j, tv ->
-            if (j == i) {
+            if (j == selected) {
                 tv.setTextColor(pal.onPrimaryContainer)
                 tv.typeface = Typeface.DEFAULT_BOLD
             } else {
@@ -298,30 +429,68 @@ class MainActivity : Activity() {
                 tv.typeface = Typeface.DEFAULT
             }
         }
+    }
+
+    /** Position the pill for the current [navPos] (Hiraku geometry:
+     * 4dp content padding, pill = tab width - 8dp, 54dp tall). */
+    private fun layoutNavIndicator(nav: FrameLayout) {
         val ind = navIndicator ?: return
-        nav.post {
-            val inner = nav.width - nav.paddingLeft - nav.paddingRight
-            if (inner <= 0) return@post
-            // Float division + clamping: integer tab widths and the old
-            // overshoot easing pushed the indicator past the right edge
-            // of the pill on the last tab, clipping it.
-            val tabW = inner.toFloat() / navLabels.size
-            val lp = ind.layoutParams as FrameLayout.LayoutParams
-            val w = tabW.toInt()
-            if (lp.width != w) { lp.width = w; ind.layoutParams = lp }
-            val maxX = (nav.width - nav.paddingRight - w).toFloat()
-            val target = (nav.paddingLeft + tabW * i).coerceAtMost(maxX)
-            navAnimator?.cancel()
-            if (ind.translationX == 0f && i == 0) ind.translationX = target
-            else navAnimator = ValueAnimator.ofFloat(ind.translationX, target).apply {
-                duration = 280
-                interpolator = android.view.animation.DecelerateInterpolator()
-                addUpdateListener {
-                    ind.translationX = (it.animatedValue as Float).coerceAtMost(maxX)
+        if (nav.width <= 0 || navLabels.isEmpty()) return
+        val tabW = nav.width.toFloat() / navLabels.size
+        val w = (tabW - dp(8)).toInt().coerceAtLeast(0)
+        val lp = ind.layoutParams as FrameLayout.LayoutParams
+        if (lp.width != w) { lp.width = w; ind.layoutParams = lp }
+        ind.translationX = tabW * navPos + dp(4)
+        // Velocity squash, magnitude-only (Hiraku item 90): stretch
+        // along X, thin along Y, capped at 0.2 in both directions.
+        val vNorm = kotlin.math.abs(navVel * tabW) / 8000f
+        val termX = (vNorm * 0.75f).coerceAtMost(0.2f)
+        val termY = (vNorm * 0.25f).coerceAtMost(0.2f)
+        ind.scaleX = navPress / (1f - termX)
+        ind.scaleY = navPress * (1f - termY)
+    }
+
+    /** Critically damped spring (stiffness 1000, Hiraku's value
+     * spring) for the pill position, plus the press-lift spring. */
+    private fun startNavSpring(nav: FrameLayout) {
+        if (navSpringRunning) return
+        navSpringRunning = true
+        var lastNs = 0L
+        val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNs: Long) {
+                val dt = if (lastNs == 0L) 1f / 60f
+                    else ((frameTimeNs - lastNs) / 1e9f).coerceIn(0.001f, 1f / 30f)
+                lastNs = frameTimeNs
+                // Substep for stability at stiffness 1000.
+                val steps = 4
+                val h = dt / steps
+                repeat(steps) {
+                    val accel = 1000f * (navTarget - navPos) - 63.25f * navVel
+                    navVel += accel * h
+                    navPos += navVel * h
+                    val pAccel = 250f * (navPressTarget - navPress) - 20.5f * navPressVel
+                    navPressVel += pAccel * h
+                    navPress += navPressVel * h
                 }
-                start()
+                navPos = navPos.coerceIn(-0.25f, (navLabels.size - 1).toFloat() + 0.25f)
+                layoutNavIndicator(nav)
+                styleNavLabels(kotlin.math.round(navPos).coerceIn(0, navLabels.size - 1))
+                val settled = kotlin.math.abs(navTarget - navPos) < 0.001f &&
+                    kotlin.math.abs(navVel) < 0.01f &&
+                    kotlin.math.abs(navPressTarget - navPress) < 0.001f &&
+                    kotlin.math.abs(navPressVel) < 0.01f
+                if (settled && !navDragging) {
+                    navPos = navTarget; navVel = 0f
+                    navPress = navPressTarget; navPressVel = 0f
+                    layoutNavIndicator(nav)
+                    styleNavLabels(currentTab)
+                    navSpringRunning = false
+                } else {
+                    Choreographer.getInstance().postFrameCallback(this)
+                }
             }
         }
+        Choreographer.getInstance().postFrameCallback(frame)
     }
 
     private fun buildHome(page: LinearLayout) {
