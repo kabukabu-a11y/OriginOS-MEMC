@@ -105,6 +105,10 @@ Applied from the setup screen (or the Settings tab) with Shizuku permission:
 - The frame interpolation mechanism and the FPS/temperature reading code are based on [SolCube](https://github.com/HerrKaizer/SolCube) by HerrKaizer.
 - Refresh-rate lock based on [vivo-HighRefresh-NoRoot](https://github.com/AndroPlus-org/vivo-HighRefresh-NoRoot) (MIT License).
 
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
+
 ---
 
 # OriginOS-MEMC（日本語）
@@ -211,3 +215,7 @@ OriginOS 7に対応しているだけでは補間は効きません。補間チ�
 
 - フレーム補間の仕組みとFPS/温度読み取りのコードは、HerrKaizer氏の [SolCube](https://github.com/HerrKaizer/SolCube) 由来です。
 - リフレッシュレート固定は [vivo-HighRefresh-NoRoot](https://github.com/AndroPlus-org/vivo-HighRefresh-NoRoot)（MIT License）がベースです。
+
+## ライセンス
+
+Apache License 2.0。詳細は [LICENSE](LICENSE) を参照してください。
