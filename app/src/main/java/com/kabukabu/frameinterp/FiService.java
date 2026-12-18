@@ -624,30 +624,40 @@ public class FiService extends IFiService.Stub {
         } catch (Throwable ignored) {}
     }
 
-    /** Returns true when the namespace now has switchState 3 for pkg. */
+    /** Returns true when the namespace now has switchState 3 for pkg
+     *  and, when a CN alias exists, for the alias name too. The system
+     *  may key the ecosystem check on the CN name (the whitelisted
+     *  one), so both entries are set; originals for both are
+     *  snapshotted per package name and restored by restoreEcosystem(). */
     private boolean updateEcoNs(String ns, String raw) {
         try {
             JSONArray a = raw == null ? new JSONArray() : new JSONArray(raw);
-            JSONObject entry = null;
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject e = a.optJSONObject(i);
-                if (e != null && pkg.equals(e.optString("pkg"))) { entry = e; break; }
-            }
             Map<String, Integer> orig = ecoOriginals.computeIfAbsent(ns, k -> new HashMap<>());
-            // Only a revert after we already applied 3 counts as an
-            // overwrite. The first rewrite (original just snapshotted,
-            // e.g. ZZZ's -1) and the re-apply after our own restore are
-            // our own writes and must not pollute the history.
-            boolean hadOriginal = orig.containsKey(pkg);
-            if (!hadOriginal) {
-                if (raw == null) ecoKeyAbsent.add(ns);
-                orig.put(pkg, entry == null ? null : entry.optInt("switchState", -1));
+            String alias = gpuPkg();
+            String[] targets = alias.equals(pkg) ? new String[]{pkg} : new String[]{pkg, alias};
+            boolean changed = false;
+            for (String target : targets) {
+                JSONObject entry = null;
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject e = a.optJSONObject(i);
+                    if (e != null && target.equals(e.optString("pkg"))) { entry = e; break; }
+                }
+                // Only a revert after we already applied 3 counts as an
+                // overwrite. The first rewrite (original just snapshotted,
+                // e.g. ZZZ's -1) and the re-apply after our own restore are
+                // our own writes and must not pollute the history.
+                boolean hadOriginal = orig.containsKey(target);
+                if (!hadOriginal) {
+                    if (raw == null) ecoKeyAbsent.add(ns);
+                    orig.put(target, entry == null ? null : entry.optInt("switchState", -1));
+                }
+                if (entry != null && entry.optInt("switchState", -1) == 3) continue;
+                if (entry != null && pid != 0 && hadOriginal) recordOverwrite("ecosystem", "3", String.valueOf(entry.optInt("switchState", -1)));
+                if (entry == null) { entry = new JSONObject().put("pkg", target); a.put(entry); }
+                entry.put("switchState", 3);
+                changed = true;
             }
-            if (entry != null && entry.optInt("switchState", -1) == 3) return true;
-            if (entry != null && pid != 0 && hadOriginal) recordOverwrite("ecosystem", "3", String.valueOf(entry.optInt("switchState", -1)));
-            if (entry == null) { entry = new JSONObject().put("pkg", pkg); a.put(entry); }
-            entry.put("switchState", 3);
-            put(ns, ECO_KEY, a.toString());
+            if (changed) put(ns, ECO_KEY, a.toString());
             return true;
         } catch (Throwable t) { return false; }
     }
@@ -789,10 +799,38 @@ public class FiService extends IFiService.Stub {
         } catch (Throwable ignored) {}
     }
     private String fiValue() { return "1:3:" + pid + ":" + src + ":" + dst; }
-    // GameCube appears to key on package name; global ZZZ (com.HoYoverse.Nap)
-    // is written as the CN name (com.miHoYo.Nap). Values match SolCube's.
+    // GameCube keys on package name, and its frame-interpolation
+    // whitelist (FrameInterConfigList.xml, checked on iQOO Pad Ultra
+    // 2026-12-18) usually registers only the CN package name. For games
+    // whose global name is not whitelisted but whose CN name is, write
+    // the CN name in gpu_memc_frame_rate (and apply the ecosystem
+    // rewrite to both names). Games whitelisted under both names
+    // (e.g. Genshin Impact) and games whitelisted under neither
+    // (e.g. Silver Palace) are intentionally not listed.
+    private static final Map<String, String> PKG_ALIASES = new HashMap<>();
+    static {
+        PKG_ALIASES.put("com.HoYoverse.Nap", "com.miHoYo.Nap");                    // Zenless Zone Zero
+        PKG_ALIASES.put("com.HoYoverse.hkrpgoversea", "com.miHoYo.hkrpg");         // Honkai: Star Rail
+        PKG_ALIASES.put("com.miHoYo.bh3global", "com.miHoYo.bh3");                 // Honkai Impact 3rd (global)
+        PKG_ALIASES.put("com.miHoYo.bh3oversea", "com.miHoYo.bh3");                // Honkai Impact 3rd (SEA)
+        PKG_ALIASES.put("com.miHoYo.bh3rdJP", "com.miHoYo.bh3");                   // Honkai Impact 3rd (JP)
+        PKG_ALIASES.put("com.kurogame.wutheringwaves.global", "com.kurogame.mingchao"); // Wuthering Waves
+        PKG_ALIASES.put("com.kurogame.gplay.punishing.grayraven.en", "com.kurogame.haru.hero"); // Punishing: Gray Raven
+        PKG_ALIASES.put("com.netease.idv.googleplay", "com.netease.dwrg");         // Identity V
+        PKG_ALIASES.put("com.tgc.sky.android", "com.netease.sky");                 // Sky: Children of the Light
+        PKG_ALIASES.put("com.blizzard.diablo.immortal", "com.netease.g67");        // Diablo Immortal
+        PKG_ALIASES.put("com.mojang.minecraftpe", "com.netease.x19");              // Minecraft
+        PKG_ALIASES.put("com.activision.callofduty.shooter", "com.tencent.tmgp.cod"); // Call of Duty: Mobile
+        PKG_ALIASES.put("com.proximabeta.mf.uamo", "com.tencent.mf.uam");          // Arena Breakout
+        PKG_ALIASES.put("com.netease.eggyparty", "com.netease.party");             // Eggy Party
+        PKG_ALIASES.put("com.riotgames.league.wildrift", "com.tencent.lolm");      // League of Legends: Wild Rift
+        PKG_ALIASES.put("com.supercell.clashroyale", "com.tencent.tmgp.supercell.clashroyale"); // Clash Royale
+        PKG_ALIASES.put("com.supercell.boombeach", "com.tencent.tmgp.supercell.boombeach");     // Boom Beach
+        PKG_ALIASES.put("com.supercell.hayday", "com.tencent.tmgp.supercell.hayday");           // Hay Day
+    }
     private String gpuPkg() {
-        return pkg.equals("com.HoYoverse.Nap") ? "com.miHoYo.Nap" : pkg;
+        String alias = PKG_ALIASES.get(pkg);
+        return alias != null ? alias : pkg;
     }
     private String gpuValue() { return gpuPkg() + "_0_" + pid + "_1_30_" + src + "_" + dst; }
     private boolean srFor() {
