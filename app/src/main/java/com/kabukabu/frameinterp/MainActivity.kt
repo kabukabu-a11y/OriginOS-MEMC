@@ -650,6 +650,10 @@ class MainActivity : Activity() {
                 tonalButton(tr("診断情報をコピー（Issue用）", "Copy diagnostics (for issues)")) { copyDiagnostics() },
                 outlinedButton(tr("GitHubでIssueを報告", "Report an issue on GitHub")) { reportIssue() }
             ))
+            addView(labelText(tr(
+                "端末調査ダンプは、端末の補間まわり（Picasso・白名单・ecosystem・XPQ等）を読み取り専用で調べ、Issueに貼れるテキストにする。シリアル等の個人情報は含めない。",
+                "The device probe dump inspects this device's interpolation stack (Picasso, whitelists, ecosystem, XPQ, ...) read-only and produces text you can paste into an issue. No serial numbers or personal data are included."), 13f, sub = true))
+            addView(tonalButton(tr("端末調査ダンプ（補間まわりの構成）", "Device probe dump (interpolation stack)")) { deviceDump() })
             addView(tonalButton(tr("セルフテスト", "Self-test")) { selfTest() })
         })
     }
@@ -1333,6 +1337,78 @@ class MainActivity : Activity() {
         }.map { it.second }.distinct()
     }
 
+    /** Read-only probe of the device's interpolation stack (Picasso,
+     *  gamecube whitelists, ecosystem / memc_effective / XPQ keys),
+     *  shown as selectable text with one-tap copy for issue reports.
+     *  No serials or personal data. Section labels stay English so
+     *  pasted dumps read the same regardless of UI language. */
+    private fun deviceDump() {
+        val s = WatchService.service
+        toast(tr("調査中…", "Probing…"))
+        Thread {
+            val shellOut = try { s?.shell(deviceProbeScript()) } catch (_: Exception) { null }
+            val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
+            val text = buildString {
+                append("OriginOS-MEMC ").append(ver).append(" device probe\n")
+                append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+                    .append(" (").append(Build.DEVICE).append(")\n")
+                append("Android: ").append(Build.VERSION.RELEASE).append(" / SDK ").append(Build.VERSION.SDK_INT).append("\n")
+                append("Build: ").append(Build.DISPLAY).append("\n")
+                append("Panel Hz: ").append(Config.panelModes(this@MainActivity).joinToString("/")).append("\n")
+                if (shellOut.isNullOrBlank()) append("\n").append(tr(
+                    "補間サービス未接続のため端末側は調べられなかった（開始してから再実行してね）",
+                    "Interpolation service not connected, so the device side could not be probed (start the service and run again)"))
+                else append("\n").append(shellOut.trim())
+            }
+            handler.post {
+                val tv = TextView(this@MainActivity).apply {
+                    this.text = text; textSize = 11f; typeface = Typeface.MONOSPACE
+                    setTextIsSelectable(true); setPadding(48, 32, 48, 32)
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(tr("端末調査ダンプ", "Device probe dump"))
+                    .setView(ScrollView(this@MainActivity).apply { addView(tv) })
+                    .setPositiveButton(tr("クリップボードにコピー", "Copy to clipboard")) { _, _ ->
+                        copy(text); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
+                    .setNegativeButton(tr("閉じる", "Close"), null)
+                    .show()
+            }
+        }.start()
+    }
+
+    /** Shell for deviceDump. Read-only only. § stands in for the shell
+     *  dollar sign so the Kotlin raw string needs no escaping.
+     *  "null" from settings get means the key is absent on this device,
+     *  which is itself the finding for ecosystem / memc_effective. */
+    private fun deviceProbeScript(): String = """
+        echo "=== props ==="
+        for p in ro.product.brand ro.product.manufacturer ro.product.model ro.product.device ro.vivo.os.version ro.vivo.product.version ro.vivo.os.build.display.id ro.build.version.release ro.build.version.sdk ro.build.display.id ro.build.fingerprint; do echo "§p=§(getprop §p)"; done
+        echo "=== gamecube dirs ==="
+        for d in /system/etc/gamecube /vendor/etc/gamecube /product/etc/gamecube /odm/etc/gamecube; do echo "-- §d"; ls -1 §d 2>/dev/null || echo "(absent)"; done
+        echo "=== whitelists ==="
+        for d in /system/etc/gamecube /vendor/etc/gamecube /product/etc/gamecube /odm/etc/gamecube; do for f in FrameInterConfigList.xml SuperResolutionConfigList.xml GameCameraConfigList.xml; do if [ -f §d/§f ]; then echo "§d/§f entries=§(grep -c 'pkgName=' §d/§f 2>/dev/null) version=§(grep -m1 -o '<version>[^<]*</version>' §d/§f 2>/dev/null)"; else echo "§d/§f (absent)"; fi; done; done
+        echo "=== picasso ==="
+        echo "lib:"; ls /vendor/lib64 /vendor/lib /system/lib64 2>/dev/null | grep -i picasso; echo "(end lib)"
+        echo "service:"; service list 2>/dev/null | grep -iE 'picasso|jlogic'; echo "(end service)"
+        for p in sys.game.memc.ememc.enable sys.game.memc.postprocessing.enable sys.game.memc.sw.enable; do echo "§p=§(getprop §p)"; done
+        echo "=== key checks (null = absent) ==="
+        for ns in system global secure; do echo "§ns key_frame_interpolation_ecosystem=§(settings get §ns key_frame_interpolation_ecosystem | cut -c1-1000)"; done
+        for ns in system global secure; do echo "§ns gamecube_memc_effective=§(settings get §ns gamecube_memc_effective)"; done
+        echo "=== current interpolation values ==="
+        echo "system gamecube_frame_interpolation=§(settings get system gamecube_frame_interpolation)"
+        echo "system gamecube_frame_interpolation_for_sr=§(settings get system gamecube_frame_interpolation_for_sr)"
+        echo "secure gamecube_frame_interpolation_for_xpq=§(settings get secure gamecube_frame_interpolation_for_xpq)"
+        echo "secure gamecube_super_resolution=§(settings get secure gamecube_super_resolution)"
+        echo "global gpu_memc_frame_rate=§(settings get global gpu_memc_frame_rate)"
+        echo "global xpq_value_from_gamecube=§(settings get global xpq_value_from_gamecube)"
+        echo "global vsr_value_from_gamecube=§(settings get global vsr_value_from_gamecube)"
+        echo "=== related settings (lines truncated to 500 chars) ==="
+        for ns in system global secure; do echo "-- §ns"; settings list §ns 2>/dev/null | grep -iE 'gamecube|memc|frame_interpolation|ecosystem|vsr|picasso|xpq|light_track' | cut -c1-500; done
+        echo "=== gamecube package ==="
+        dumpsys package com.vivo.gamecube 2>/dev/null | grep -m1 versionName
+        echo "=== done ==="
+    """.trimIndent().replace("§", "$")
+
     private fun copyDiagnostics() {
         val s = WatchService.service
         Thread {
@@ -1343,7 +1419,7 @@ class MainActivity : Activity() {
                 s?.shell("dumpsys thermalservice | grep -E 'Temperature\\{mValue' | head -12")
             } catch (_: Exception) { null }
             val related = try { s?.shell(
-                "for ns in system global secure; do echo \$ns; settings list \$ns | grep -iE 'gamecube|memc|frame_interpolation|ecosystem|vsr|picasso'; done; " +
+                "for ns in system global secure; do echo \$ns; settings list \$ns | grep -iE 'gamecube|memc|frame_interpolation|ecosystem|vsr|picasso|xpq|light_track'; done; " +
                 "echo ---versions; dumpsys package com.vivo.gamecube 2>/dev/null | grep -m1 versionName; " +
                 "ls /vendor/lib64 2>/dev/null | grep -i picasso; ls /system/etc/gamecube/ 2>/dev/null; " +
                 "getprop ro.build.fingerprint") } catch (_: Exception) { null }

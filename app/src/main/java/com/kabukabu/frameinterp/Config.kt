@@ -173,7 +173,7 @@ object Config {
         val o = JSONObject().put("app", "OriginOS-MEMC").put("version", 1)
         val s = JSONObject()
         for ((k, v) in prefs(c).all) {
-            if (k == "running" || k == "apiToken") continue
+            if (k == "running" || k == "apiToken" || k == "rootMode") continue
             when (v) {
                 is Boolean -> s.put(k, JSONObject().put("t", "b").put("v", v))
                 is Int -> s.put(k, JSONObject().put("t", "i").put("v", v))
@@ -196,8 +196,13 @@ object Config {
         val keepAutoMem = p.getString("autoMem", null)
         val keepSessions = p.getString("sessions", null)
         val keepSessionSeen = p.getString("lastSessionSeen", null)
+        // Execution backend is a local trust decision: a shared settings
+        // JSON must not flip the app into root mode (or plant an API token
+        // when none exists yet). Keep the local value across imports.
+        val keepRootMode = p.getBoolean("rootMode", false)
         val ed = p.edit().clear()
         for (k in s.keys()) {
+            if (k == "apiToken" || k == "rootMode") continue
             val o = s.getJSONObject(k)
             when (o.getString("t")) {
                 "b" -> ed.putBoolean(k, o.getBoolean("v"))
@@ -212,6 +217,7 @@ object Config {
         if (keepAutoMem != null) ed.putString("autoMem", keepAutoMem)
         if (keepSessions != null) ed.putString("sessions", keepSessions)
         if (keepSessionSeen != null) ed.putString("lastSessionSeen", keepSessionSeen)
+        ed.putBoolean("rootMode", keepRootMode)
         ed.apply(); true
     } catch (_: Exception) { false }
 
