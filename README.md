@@ -13,8 +13,8 @@ OriginOS has a built-in MEMC frame interpolation engine, but it only applies to 
 - Thermal auto-stop (40–50 °C, global or per app), watching battery, CPU, GPU or the highest of them
 - Quick Settings tile showing the current mode, FPS overlay, diagnostics view
 - One-tap reset to restore stock settings; original values are also restored on the next start if the app or Shizuku was killed mid-game
-- Instant foreground-app detection via an accessibility service (optional; falls back to dumpsys)
-- Export / import settings as JSON, and copy diagnostics for bug reports
+- Foreground-app detection via Shizuku (recommended), an accessibility service, or automatic switching — use Shizuku if an app (e.g. PayPay) refuses to run with accessibility services enabled
+- Export / import settings as JSON, copy diagnostics for bug reports, and send a device probe dump to the developer from inside the app (no GitHub account needed; submissions are not published and contain no serial number or account info)
 - UI in Japanese, English, Simplified Chinese, Indonesian, Hindi, Portuguese, Spanish and Russian
 - Screen-off release, optional step-by-step thermal throttling (60→120 → 45→90 → 30→60), per-app auto-measure delay and re-measure, per-session SR / Hz-lock toggles from the notification, and a play-session comparison view grouped by mode
 - Root mode (via su, no Shizuku restart after reboot), Shizuku disconnect notification with a button to reopen it, remembered auto-mode results for instant start, per-app charging / low-battery modes, home-screen widget, temperature/FPS series graph and CSV export, usage profiles (normal / home / out), test-apply to the foreground app, fixed-mode start delay, and a repeated hot-stop guard
@@ -77,7 +77,7 @@ Legend: ✅ = confirmed working · ⭕ = expected to work because a MEMC chip is
 
 Note: an OS update may change the underlying behaviour and stop this from working, even on a device listed as ✅ above.
 
-If your device is not listed, or your result differs from this table, please open an Issue with the diagnostics copied from the app.
+If your device is not listed, or your result differs from this table, please send a device probe dump from the app (Diagnostics → Device probe dump → Send to developer), or use the [dump intake page](https://kabukabu.dpdns.org/memc-dump/) if you have no GitHub account. Worked / did-not-work reports are both welcome.
 
 ## Notes
 
@@ -124,8 +124,8 @@ vivo / iQOO 端末の内蔵フレーム補間（MEMC）を、Shizuku 経由で�
 - 高温時の自動停止（40〜50℃、全体またはアプリ別）。電池・CPU・GPU・その最大値から選べる
 - 現在のモードを表示するクイック設定タイル、FPSオーバーレイ、診断表示
 - 「元に戻す」ボタンで設定を初期状態へ復元。ゲーム中にアプリやShizukuが落ちても、次の起動時に元の値へ戻す
-- ユーザー補助による前面アプリの即時検出（任意。オフならdumpsysで確認）
-- 設定のJSON書き出し・読み込み、Issue用の診断情報コピー
+- 前面アプリ検出はShizuku（推奨）／ユーザー補助／自動切替から選択可能。PayPayなどユーザー補助ONで動かないアプリがある場合はShizuku検出を使ってください
+- 設定のJSON書き出し・読み込み、Issue用の診断情報コピー、アプリからの端末調査ダンプ直接送信（GitHubアカウント不要。送信内容は公開されず、シリアル番号やアカウント情報は含まれません）
 - 日本語・英語・簡体字中国語・インドネシア語・ヒンディー語・ポルトガル語・スペイン語・ロシア語UI
 - 画面消灯時の即時解放、高温時の段階的モード降格（60→120→45→90→30→60、任意）、アプリごとの自動計測開始ディレイと再計測、通知からの今回だけSR／Hz固定トグル、モード別プレイ記録比較
 - rootモード（su経由、再起動後のShizuku起動不要）、Shizuku切断通知（開くボタン付き）、自動モード結果の記憶による即開始、アプリごとの充電中／電池残量少モード、ホーム画面ウィジェット、温度/FPS推移グラフとCSV書き出し、用途別プロファイル（通常／自宅／外出）、前面アプリへのテスト適用、固定モードの起動後ディレイ、高温停止の連続発生ガード
@@ -188,7 +188,7 @@ OriginOS 7に対応しているだけでは補間は効きません。補間チ�
 
 ※OSアップデートで仕様が変わり、✅の機種でも使えなくなる可能性があります。
 
-表にない機種や、表と違う結果になった場合は、アプリの診断情報をコピーしてIssueで教えてください。
+表にない機種や、表と違う結果になった場合は、アプリの「診断情報」→「端末調査ダンプ」→「開発者へ送信」で教えてください。GitHubアカウントがない場合は[端末調査ダンプ受付ページ](https://kabukabu.dpdns.org/memc-dump/)からも送れます。効いた報告も効かなかった報告も歓迎です。
 
 ## 注意
 
