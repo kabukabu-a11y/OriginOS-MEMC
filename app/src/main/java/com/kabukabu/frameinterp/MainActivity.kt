@@ -391,8 +391,17 @@ class MainActivity : Activity() {
         mainScroll = scroll
         content.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // Android 16/17 large screens: orientation/resizability
+        // restrictions are ignored on sw600dp+ (opt-out removed in
+        // 17), so the layout itself adapts — cap the content column
+        // at 840dp and center it on tablets/foldables instead of
+        // stretching cards edge to edge.
+        val swDp = resources.configuration.smallestScreenWidthDp
+        val contentW = if (swDp >= 600) dp(840)
+            else ViewGroup.LayoutParams.MATCH_PARENT
         root.addView(content, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            contentW, ViewGroup.LayoutParams.MATCH_PARENT,
+            Gravity.CENTER_HORIZONTAL))
 
         // Floating bottom bar, ported from Hiraku's liquid-glass
         // tab bar (v1.17.3): on Android 13+ the bar body and the
@@ -411,8 +420,10 @@ class MainActivity : Activity() {
             Configuration.UI_MODE_NIGHT_YES
         val glassOn = Build.VERSION.SDK_INT >= 33
         fun barParams() = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(62),
-            Gravity.BOTTOM).apply {
+            // Same 840dp cap as the content column on large screens.
+            if (swDp >= 600) dp(800) else ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(62),
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             leftMargin = dp(20); rightMargin = dp(20); bottomMargin = dp(20)
         }
         var barGlass: LiquidGlassView? = null

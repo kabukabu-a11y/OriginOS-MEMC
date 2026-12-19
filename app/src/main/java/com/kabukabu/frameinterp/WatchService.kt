@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -491,7 +492,15 @@ class WatchService : Service() {
             notifyFi(label, src, dst)
             if (first) showPill("$src→$dst", tr("フレーム補間", "Frame interpolation"))
         }
-        if (pid == 0) { lastNotifiedPid = 0; lastNotifiedMode = "" }
+        if (pid == 0) {
+            if (lastNotifiedPid != 0 && Build.VERSION.SDK_INT >= 36) {
+                // Interpolation stopped: drop the Live Update chip.
+                try {
+                    getSystemService(NotificationManager::class.java).cancel(1)
+                } catch (_: Exception) {}
+            }
+            lastNotifiedPid = 0; lastNotifiedMode = ""
+        }
         // Remember the auto-mode result per game for instant start next time.
         val mem = o.optString("autoMem")
         if (mem.isNotEmpty() && mem != p.getString("autoMemSeen", "")) {
@@ -591,10 +600,38 @@ class WatchService : Service() {
         fun act(action: String, code: Int) = PendingIntent.getService(this, code,
             Intent(this, WatchService::class.java).setAction(action),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(this, "fi").also { channel() }
+        val b = Notification.Builder(this, "fi").also { channel() }
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(tr("フレーム補間ON", "Frame interpolation on"))
             .setContentText("$label $src→${dst}fps")
+        // Android 16+ Live Update: while interpolation is active the
+        // notification stays as a promoted ongoing chip (status bar /
+        // lock screen) showing the output fps; it is cancelled when
+        // interpolation stops (onStatus pid==0). The API 36 methods
+        // are called reflectively so compileSdk can stay at 35 with
+        // the current AGP. Older Android keeps the one-shot notice.
+        val live = Build.VERSION.SDK_INT >= 36
+        if (live) {
+            try {
+                b.setOngoing(true)
+                Notification.Builder::class.java
+                    .getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
+                    .invoke(b, true)
+                Notification.Builder::class.java
+                    .getMethod("setShortCriticalText", String::class.java)
+                    .invoke(b, "${dst}fps")
+                val styleCls = Class.forName("android.app.Notification\$ProgressStyle")
+                val style = styleCls.getDeclaredConstructor().newInstance()
+                try {
+                    styleCls.getMethod("setProgress", Int::class.javaPrimitiveType)
+                        .invoke(style, if (dst > 0) src * 100 / dst else 0)
+                } catch (_: Exception) {}
+                Notification.Builder::class.java
+                    .getMethod("setStyle", Notification.Style::class.java)
+                    .invoke(b, style)
+            } catch (_: Exception) {}
+        }
+        val n = b
             .addAction(Notification.Action.Builder(null, tr("今回だけオフ", "Off this time"), act(ACTION_PAUSE_ONCE, 11)).build())
             .addAction(Notification.Action.Builder(null, tr("モード切替", "Switch mode"), act(ACTION_CYCLE, 12)).build())
             // Android shows at most 3 actions; the third is configurable.
@@ -602,7 +639,7 @@ class WatchService : Service() {
                 Notification.Action.Builder(null, tr("今回だけHz固定切替", "Toggle Hz lock once"), act(ACTION_TOGGLE_HZ, 14)).build()
             else
                 Notification.Action.Builder(null, tr("今回だけSR切替", "Toggle SR once"), act(ACTION_TOGGLE_SR, 13)).build())
-            .setAutoCancel(true)
+            .setAutoCancel(!live)
             .build()
         getSystemService(NotificationManager::class.java).notify(1, n)
     }

@@ -39,6 +39,9 @@ GameCubeのフレーム補間白名单は中国版のパッケージ名だけ登
 ### UI改善とAndroid 15対応
 ダイアログ類（アプリ選択、セルフテスト、端末調査ダンプなど）を本体デザインに合わせた角丸シートに統一しました。アプリ選択ではアイコンと白名单バッジも表示されます。本体のカード・ボタン・スイッチの見た目も整え、Android 15のedge-to-edge表示と予測型戻るジェスチャに対応しました（targetSdk 35）。
 
+### Android 16/17対応
+Android 16以降では、補間中の通知がライブアップデートになります。ステータスバーやロック画面に出力fps（例「120fps」）のチップが表示され、補間が止まると消えます。大画面（タブレット・折りたたみ。Android 16/17では向き固定が無視されます）では、コンテンツと浮遊ナビを840dp上限で中央寄せし、横に伸び切らないようにしました。
+
 ---
 
 ## English
@@ -75,3 +78,6 @@ Importing a shared settings JSON no longer takes over root mode or the Intent AP
 
 ### UI refresh and Android 15 support
 All dialogs (app picker, self-test, device probe dump, and more) now use rounded sheets matching the main UI; the app picker also shows icons and whitelist badges. Cards, buttons, and switches were polished, and the app now supports Android 15 edge-to-edge display and the predictive back gesture (targetSdk 35).
+
+### Android 16/17 support
+On Android 16 and later, the "Frame interpolation on" notification becomes a Live Update: a promoted ongoing chip showing the output fps (for example "120fps") in the status bar and on the lock screen while interpolation is active, disappearing when it stops. On large screens (tablets and foldables, where Android 16/17 ignore orientation locks), the content column and floating navigation bar are capped at 840dp and centered instead of stretching edge to edge.
