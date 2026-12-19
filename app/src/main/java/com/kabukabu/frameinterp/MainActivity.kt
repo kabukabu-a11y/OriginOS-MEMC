@@ -1,7 +1,7 @@
 package com.kabukabu.frameinterp
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -11,6 +11,10 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.view.Window
+import android.view.WindowInsets
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,6 +32,8 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 
 class MainActivity : Activity() {
 
@@ -124,10 +130,17 @@ class MainActivity : Activity() {
             if (stroke != 0) setStroke(dp(1), stroke)
         }
 
+    /** Hiraku-style press feedback: a soft ripple clipped to the
+     *  same rounded shape, drawn by hand (no GPL code copied). */
+    private fun rippleBg(color: Int, radiusDp: Int, stroke: Int = 0): RippleDrawable =
+        RippleDrawable(ColorStateList.valueOf(alpha(pal.primary, 40)),
+            roundBg(color, radiusDp, stroke), roundBg(Color.WHITE, radiusDp))
+
     // ---- common components ----
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = roundBg(pal.card, 20)
+        background = roundBg(pal.card, 24, alpha(pal.outline, 90))
+        elevation = dp(1).toFloat()
         setPadding(dp(16), dp(16), dp(16), dp(16))
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -136,6 +149,7 @@ class MainActivity : Activity() {
     private fun sectionHeader(t: String) = TextView(this).apply {
         text = t; textSize = 13f; setTextColor(pal.primary)
         typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.04f
         setPadding(0, 0, 0, dp(8))
     }
     private fun badge(t: String) = TextView(this).apply {
@@ -149,8 +163,9 @@ class MainActivity : Activity() {
     }
     private fun baseBtn(t: String, bg: Int, fg: Int, stroke: Int = 0) = Button(this).apply {
         text = t; isAllCaps = false; textSize = 15f
-        setTextColor(fg); background = roundBg(bg, 14, stroke)
-        minHeight = dp(48)
+        setTextColor(fg); background = rippleBg(bg, 16, stroke)
+        stateListAnimator = null
+        minHeight = dp(52)
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) }
@@ -181,6 +196,12 @@ class MainActivity : Activity() {
                 text = label; textSize = 15f; setTextColor(pal.text)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(Switch(this@MainActivity).apply {
+                thumbTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(pal.onPrimary, pal.card))
+                trackTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(accent, alpha(pal.outline, 160)))
                 isChecked = prefs.getBoolean(key, def)
                 setOnCheckedChangeListener { _, v ->
                     prefs.edit().putBoolean(key, v).apply()
@@ -194,10 +215,146 @@ class MainActivity : Activity() {
         setPadding(0, dp(8), 0, 0)
     }
 
+
+    // ---- Hiraku-style sheet dialogs (own implementation) ----
+    // Every dialog is a rounded card in the app palette (white /
+    // light-blue in light mode, dynamic color otherwise) floating
+    // over a dimmed scrim, instead of the stock dark AlertDialog
+    // rectangle. Buttons are the same tonal/filled pills as the
+    // main UI.
+    private fun sheet(title: String, content: View,
+                      buttons: List<Pair<String, (Dialog) -> Unit>> = emptyList(),
+                      primaryLast: Boolean = true): Dialog {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(pal.card, 28, alpha(pal.outline, 90))
+            setPadding(dp(20), dp(20), dp(20), dp(16))
+        }
+        // Grab handle, like a bottom sheet
+        col.addView(View(this).apply {
+            background = roundBg(alpha(pal.outline, 150), 3)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(5)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(14)
+            }
+        })
+        if (title.isNotEmpty()) col.addView(TextView(this).apply {
+            text = title; textSize = 19f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text); setPadding(dp(2), 0, dp(2), dp(12))
+        })
+        col.addView(content, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (buttons.isNotEmpty()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(14), 0, 0)
+            }
+            buttons.forEachIndexed { i, (label, action) ->
+                val primary = primaryLast && i == buttons.lastIndex
+                val b = if (primary) filledButton(label) { action(dialog) }
+                        else tonalButton(label) { action(dialog) }
+                b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { if (i > 0) leftMargin = dp(8) }
+                row.addView(b)
+            }
+            col.addView(row)
+        }
+        dialog.setContentView(col)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.45f)
+            val w = (resources.displayMetrics.widthPixels * 0.92f).toInt()
+            setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
+            // Predictive-back friendly: let the system animate the
+            // dialog away on Android 14+ instead of a hard cut.
+            if (Build.VERSION.SDK_INT >= 34) {
+                try { setWindowAnimations(0) } catch (_: Exception) {}
+            }
+        }
+        dialog.show()
+        return dialog
+    }
+
+    /** Scrollable monospace/text block on a soft inset card. */
+    private fun textBlock(text: String, mono: Boolean = false, size: Float = 13f,
+                          selectable: Boolean = false, maxHeightDp: Int = 420): ScrollView {
+        val tv = TextView(this).apply {
+            this.text = text; textSize = size
+            if (mono) typeface = Typeface.MONOSPACE
+            setTextColor(pal.text)
+            if (selectable) setTextIsSelectable(true)
+            setLineSpacing(0f, 1.25f)
+        }
+        return ScrollView(this).apply {
+            background = roundBg(pal.cardAlt, 18)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isVerticalScrollBarEnabled = false
+            addView(tv)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            post {
+                if (height > dp(maxHeightDp)) {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(maxHeightDp))
+                }
+            }
+        }
+    }
+
+    /** Whitelist / alias badge text for a package, shared by the
+     *  target-app list and the app picker. Null = nothing to show. */
+    private fun whitelistBadge(pkg: String): String? {
+        val st = WatchService.status
+        val officialPkgs = st?.optString("officialPkgs")?.split(",")?.toSet() ?: emptySet()
+        val alias = Config.pkgAliases[pkg]
+        return when {
+            pkg in officialPkgs ->
+                tr("公式対応（白名单入り）", "Officially supported (whitelisted)")
+            alias != null && alias in officialPkgs ->
+                tr("名義変換で公式対応", "Official via name conversion")
+            st?.optBoolean("officialLoaded") == true && officialPkgs.isNotEmpty() ->
+                if (alias != null) tr("白名单外（名義変換あり）", "Not whitelisted (name conversion available)")
+                else tr("白名单外", "Not whitelisted")
+            alias != null -> tr("名義変換あり", "Name conversion available")
+            else -> null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         Config.applyLang(this)
         super.onCreate(savedInstanceState)
         pal = palette()
+        // Android 15 (targetSdk 35) is edge-to-edge by default;
+        // opt in explicitly on 11+ too so every version looks the
+        // same, and pad for the system bars via insets below.
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+            val darkBars = (resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
+            var flags = window.decorView.systemUiVisibility
+            flags = if (darkBars) flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    else flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            if (Build.VERSION.SDK_INT >= 26) {
+                flags = if (darkBars) flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                        else flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+            }
+            @Suppress("DEPRECATION") window.decorView.systemUiVisibility = flags
+        }
+        // Predictive back (Android 13+): the setup wizard steps
+        // back instead of exiting; everywhere else the system
+        // preview animation finishes the activity.
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                OnBackInvokedCallback {
+                    val back = setupBack
+                    if (setupOverlay != null && back != null) back() else finish()
+                })
+        }
         entries = Config.load(this)
         if (WatchService.running) WatchService.send(this, "")
 
@@ -385,6 +542,30 @@ class MainActivity : Activity() {
                 barGlass?.bind(content)
                 (indicator as? LiquidGlassView)?.bind(content)
             }
+        }
+
+        // Edge-to-edge insets: keep the app bar below the status
+        // bar and lift the floating nav above the gesture bar.
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val top: Int; val bottom: Int
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(
+                    WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                top = bars.top; bottom = bars.bottom
+            } else {
+                @Suppress("DEPRECATION") top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION") bottom = insets.systemWindowInsetBottom
+            }
+            v.setPadding(0, top, 0, 0)
+            val navLp = nav.layoutParams as FrameLayout.LayoutParams
+            navLp.bottomMargin = dp(20) + bottom
+            nav.layoutParams = navLp
+            barGlass?.let {
+                val lp = it.layoutParams as FrameLayout.LayoutParams
+                lp.bottomMargin = dp(20) + bottom
+                it.layoutParams = lp
+            }
+            insets
         }
 
         buildHome(pages[0])
@@ -644,6 +825,9 @@ class MainActivity : Activity() {
             addView(sectionHeader(tr("診断情報", "Diagnostics")))
             diagView = TextView(this@MainActivity).apply {
                 textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(pal.text)
+                background = roundBg(pal.cardAlt, 16)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setLineSpacing(0f, 1.25f)
             }
             addView(diagView)
             addView(rowBtns(
@@ -718,6 +902,9 @@ class MainActivity : Activity() {
                 " / " + tr("背景の濃さ: ", "Background opacity: ") + prefs.getInt("overlayAlpha", 40) + "%" }
             ovText(); addView(ovLabel)
             addView(SeekBar(this@MainActivity).apply {
+                progressTintList = ColorStateList.valueOf(accent)
+                thumbTintList = ColorStateList.valueOf(accent)
+                progressBackgroundTintList = ColorStateList.valueOf(alpha(pal.outline, 140))
                 max = 12; progress = prefs.getInt("overlaySize", 13) - 10
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
@@ -728,6 +915,9 @@ class MainActivity : Activity() {
                 })
             })
             addView(SeekBar(this@MainActivity).apply {
+                progressTintList = ColorStateList.valueOf(accent)
+                thumbTintList = ColorStateList.valueOf(accent)
+                progressBackgroundTintList = ColorStateList.valueOf(alpha(pal.outline, 140))
                 max = 10; progress = prefs.getInt("overlayAlpha", 40) / 10
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
@@ -814,6 +1004,9 @@ class MainActivity : Activity() {
             fun hotText() { hotLabel.text = tr("高温停止: ", "Thermal stop: ") + "${prefs.getInt("hot", 450) / 10}℃ / " + hotSourceLabel(prefs.getString("hotSource", "battery")!!) }
             hotText(); addView(hotLabel)
             addView(SeekBar(this@MainActivity).apply {
+                progressTintList = ColorStateList.valueOf(accent)
+                thumbTintList = ColorStateList.valueOf(accent)
+                progressBackgroundTintList = ColorStateList.valueOf(alpha(pal.outline, 140))
                 max = 10
                 progress = prefs.getInt("hot", 450) / 10 - 40
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -826,10 +1019,11 @@ class MainActivity : Activity() {
             })
             addView(outlinedButton(tr("高温停止に使う温度を選ぶ", "Choose which temperature to watch")) {
                 val keys = listOf("battery", "cpu", "gpu", "max")
-                AlertDialog.Builder(this@MainActivity)
-                    .setItems(keys.map { hotSourceLabel(it) }.toTypedArray()) { _, i ->
-                        prefs.edit().putString("hotSource", keys[i]).apply(); hotText(); WatchService.push(this@MainActivity)
-                    }.show()
+                rowDialog(tr("高温停止に使う温度を選ぶ", "Choose which temperature to watch"),
+                    keys.map { hotSourceLabel(it) to
+                        if (it == prefs.getString("hotSource", "battery")) "✓" else "" }) { i ->
+                    prefs.edit().putString("hotSource", keys[i]).apply(); hotText(); WatchService.push(this@MainActivity)
+                }
             })
             addView(switchRow("gradualThrottle", false,
                 tr("高温時は段階的にモードを下げる（60→120→45→90→30→60）",
@@ -857,6 +1051,9 @@ class MainActivity : Activity() {
             }
             battText(); addView(battLabel)
             addView(SeekBar(this@MainActivity).apply {
+                progressTintList = ColorStateList.valueOf(accent)
+                thumbTintList = ColorStateList.valueOf(accent)
+                progressBackgroundTintList = ColorStateList.valueOf(alpha(pal.outline, 140))
                 max = 10; progress = prefs.getInt("battStop", 0) / 5
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, pr: Int, fromUser: Boolean) {
@@ -1015,7 +1212,11 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val icon = ImageView(this)
+            val icon = ImageView(this).apply {
+                background = roundBg(pal.cardAlt, 14)
+                clipToOutline = true
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
             try { icon.setImageDrawable(packageManager.getApplicationIcon(e.pkg)) } catch (_: Exception) {}
             top.addView(icon, LinearLayout.LayoutParams(dp(44), dp(44)))
             val texts = LinearLayout(this).apply {
@@ -1037,25 +1238,8 @@ class MainActivity : Activity() {
                 if (e.battDst > 0) add(tr("電池少: ${e.battSrc}→${e.battDst}", "low battery: ${e.battSrc}→${e.battDst}"))
                 if (e.chargeDst > 0) add(tr("充電中: ${e.chargeSrc}→${e.chargeDst}", "charging: ${e.chargeSrc}→${e.chargeDst}"))
             }
-            // Whitelist / alias badge. When the service has read the
-            // device's FrameInterConfigList.xml, judge by that file;
-            // before that (or when it is unreadable) fall back to
-            // showing only whether an alias conversion exists.
-            val st = WatchService.status
-            val officialPkgs = st?.optString("officialPkgs")?.split(",")?.toSet() ?: emptySet()
-            val alias = Config.pkgAliases[e.pkg]
-            when {
-                e.pkg in officialPkgs ->
-                    badges.addView(badge(tr("公式対応（白名单入り）", "Officially supported (whitelisted)")))
-                alias != null && alias in officialPkgs ->
-                    badges.addView(badge(tr("名義変換で公式対応", "Official via name conversion")))
-                st?.optBoolean("officialLoaded") == true && officialPkgs.isNotEmpty() ->
-                    badges.addView(badge(
-                        if (alias != null) tr("白名单外（名義変換あり）", "Not whitelisted (name conversion available)")
-                        else tr("白名单外", "Not whitelisted")))
-                alias != null ->
-                    badges.addView(badge(tr("名義変換あり", "Name conversion available")))
-            }
+            // Whitelist / alias badge (shared with the app picker).
+            whitelistBadge(e.pkg)?.let { badges.addView(badge(it)) }
             extra.forEach { badges.addView(badge(it)) }
             texts.addView(HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
@@ -1220,12 +1404,9 @@ class MainActivity : Activity() {
                 " / " + tr("補間時間: ", "Interpolation time: ") + a.fiSec + "s" +
                 " / " + tr("高温停止", "hot-stops") + " " + a.hotStops
         }
-        val tv = TextView(this).apply { this.text = text; setPadding(48, 32, 48, 32); textSize = 15f }
-        AlertDialog.Builder(this)
-            .setTitle(tr("プレイ記録をモード別に比較", "Compare play sessions by mode"))
-            .setView(ScrollView(this).apply { addView(tv) })
-            .setPositiveButton("OK", null)
-            .show()
+        sheet(tr("プレイ記録をモード別に比較", "Compare play sessions by mode"),
+            textBlock(text, size = 14f),
+            listOf("OK" to { d: Dialog -> d.dismiss() }))
     }
 
     private fun newToken(): String {
@@ -1265,16 +1446,16 @@ class MainActivity : Activity() {
                 val maxTemp = maxOf(pts.maxOf { it.second }, 50f)
                 val maxFps = maxOf(pts.maxOf { it.third }, 60).toFloat()
                 fun x(sec: Long) = pad + (w - pad * 2) * sec / maxSec
-                val axis = android.graphics.Paint().apply { color = Color.GRAY; strokeWidth = 2f }
+                val axis = android.graphics.Paint().apply { color = pal.outline; strokeWidth = 2f }
                 canvas.drawLine(pad, h - pad, w - pad, h - pad, axis)
                 canvas.drawLine(pad, pad, pad, h - pad, axis)
-                val textPaint = android.graphics.Paint().apply { color = Color.GRAY; textSize = 30f }
+                val textPaint = android.graphics.Paint().apply { color = pal.textSub; textSize = 30f }
                 canvas.drawText(tr("温度(赤) / FPS(青)", "Temp (red) / FPS (blue)"), pad, 36f, textPaint)
                 canvas.drawText("${pts.last().first}s", w - pad - 80f, h - 12f, textPaint)
                 val tempPaint = android.graphics.Paint().apply {
-                    color = Color.RED; strokeWidth = 4f; style = android.graphics.Paint.Style.STROKE }
+                    color = pal.danger; strokeWidth = 5f; strokeCap = android.graphics.Paint.Cap.ROUND; style = android.graphics.Paint.Style.STROKE }
                 val fpsPaint = android.graphics.Paint().apply {
-                    color = Color.BLUE; strokeWidth = 4f; style = android.graphics.Paint.Style.STROKE }
+                    color = accent; strokeWidth = 5f; strokeCap = android.graphics.Paint.Cap.ROUND; style = android.graphics.Paint.Style.STROKE }
                 val tempPath = android.graphics.Path(); val fpsPath = android.graphics.Path()
                 pts.forEachIndexed { i, pt ->
                     val tx = x(pt.first)
@@ -1289,12 +1470,13 @@ class MainActivity : Activity() {
                 canvas.drawPath(fpsPath, fpsPaint)
             }
         }
-        view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 700)
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(view)
-            .setPositiveButton("OK", null)
-            .show()
+        view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300))
+        val box = FrameLayout(this).apply {
+            background = roundBg(pal.cardAlt, 18)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            addView(view)
+        }
+        sheet(title, box, listOf("OK" to { d: Dialog -> d.dismiss() }))
     }
 
     private fun sessionsCsv(): String {
@@ -1358,21 +1540,48 @@ class MainActivity : Activity() {
                 "echo memc_effective=\$(settings get system gamecube_memc_effective); " +
                 Config.keepAliveCmd(packageName)) } catch (_: Exception) { null }
             val o = WatchService.status
-            fun mark(ok: Boolean) = if (ok) "✓" else "✗"
-            val text = buildString {
-                append(mark(s != null)).append(" ").append(tr("補間サービス接続", "Interpolation service")).append("\n")
-                append(mark(o != null && o.optBoolean("hasRms"))).append(" rms\n")
-                append(mark(o != null && o.optBoolean("picassoOk"))).append(" Picasso\n")
-                append(mark(Settings.canDrawOverlays(this@MainActivity))).append(" ").append(tr("オーバーレイ権限", "Overlay permission")).append("\n")
-                append(mark(AppSwitchService.instance != null)).append(" ").append(tr("ユーザー補助", "Accessibility")).append("\n")
-                append(mark(batteryExempt())).append(" ").append(tr("電池最適化除外", "Battery exemption")).append("\n")
-                append(mark((prefs.getString("keepAliveResult", "") ?: "").contains("keep-alive"))).append(" keep-alive\n")
-                if (!shellOut.isNullOrBlank()) append("\n").append(shellOut)
-            }
+            val checks = listOf(
+                (s != null) to tr("補間サービス接続", "Interpolation service"),
+                (o != null && o.optBoolean("hasRms")) to "rms",
+                (o != null && o.optBoolean("picassoOk")) to "Picasso",
+                Settings.canDrawOverlays(this@MainActivity) to tr("オーバーレイ権限", "Overlay permission"),
+                (AppSwitchService.instance != null) to tr("ユーザー補助", "Accessibility"),
+                batteryExempt() to tr("電池最適化除外", "Battery exemption"),
+                (prefs.getString("keepAliveResult", "") ?: "").contains("keep-alive") to "keep-alive"
+            )
             handler.post {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(tr("セルフテスト", "Self-test")).setMessage(text)
-                    .setPositiveButton("OK", null).show()
+                val col = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                }
+                for ((ok, label) in checks) {
+                    col.addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = roundBg(pal.cardAlt, 16)
+                        setPadding(dp(14), dp(10), dp(14), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = dp(8) }
+                        addView(TextView(this@MainActivity).apply {
+                            text = if (ok) "✓" else "✗"
+                            textSize = 17f; typeface = Typeface.DEFAULT_BOLD
+                            setTextColor(if (ok) pal.ok else pal.danger)
+                            gravity = Gravity.CENTER
+                        }, LinearLayout.LayoutParams(dp(30), ViewGroup.LayoutParams.WRAP_CONTENT))
+                        addView(TextView(this@MainActivity).apply {
+                            text = label; textSize = 15f; setTextColor(pal.text)
+                        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    })
+                }
+                if (!shellOut.isNullOrBlank()) {
+                    col.addView(textBlock(shellOut.trim(), mono = true, size = 11f,
+                        selectable = true, maxHeightDp = 240).apply {
+                        (layoutParams as LinearLayout.LayoutParams).topMargin = dp(4)
+                    })
+                }
+                sheet(tr("セルフテスト", "Self-test"), col,
+                    listOf("OK" to { d: Dialog -> d.dismiss() }))
             }
         }.start()
     }
@@ -1412,17 +1621,13 @@ class MainActivity : Activity() {
                 else append("\n").append(shellOut.trim())
             }
             handler.post {
-                val tv = TextView(this@MainActivity).apply {
-                    this.text = text; textSize = 11f; typeface = Typeface.MONOSPACE
-                    setTextIsSelectable(true); setPadding(48, 32, 48, 32)
-                }
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(tr("端末調査ダンプ", "Device probe dump"))
-                    .setView(ScrollView(this@MainActivity).apply { addView(tv) })
-                    .setPositiveButton(tr("クリップボードにコピー", "Copy to clipboard")) { _, _ ->
-                        copy(text); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
-                    .setNegativeButton(tr("閉じる", "Close"), null)
-                    .show()
+                sheet(tr("端末調査ダンプ", "Device probe dump"),
+                    textBlock(text, mono = true, size = 11f, selectable = true),
+                    listOf(
+                        tr("閉じる", "Close") to { d: Dialog -> d.dismiss() },
+                        tr("クリップボードにコピー", "Copy to clipboard") to { _: Dialog ->
+                            copy(text); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
+                    ))
             }
         }.start()
     }
@@ -1500,21 +1705,27 @@ class MainActivity : Activity() {
     private fun importDialog() {
         val input = EditText(this).apply {
             hint = tr("書き出したJSONを貼り付け", "Paste exported JSON")
+            setHintTextColor(pal.textSub); setTextColor(pal.text)
+            textSize = 13f; typeface = Typeface.MONOSPACE
+            background = roundBg(pal.cardAlt, 18)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            minLines = 4; maxLines = 8
+            gravity = Gravity.TOP
             val clip = getSystemService(ClipboardManager::class.java).primaryClip
             if (clip != null && clip.itemCount > 0) setText(clip.getItemAt(0).coerceToText(this@MainActivity))
         }
-        AlertDialog.Builder(this)
-            .setTitle(tr("設定を読み込み", "Import settings"))
-            .setView(input)
-            .setPositiveButton("OK") { _, _ ->
-                if (Config.import(this, input.text.toString())) {
-                    WatchService.push(this)
-                    toast(tr("読み込んだ", "Imported"))
-                    recreate() // reflect checkboxes immediately
-                } else toast(tr("読み込めなかった", "Could not import"))
-            }
-            .setNegativeButton(tr("キャンセル", "Cancel"), null)
-            .show()
+        sheet(tr("設定を読み込み", "Import settings"), input,
+            listOf(
+                tr("キャンセル", "Cancel") to { d: Dialog -> d.dismiss() },
+                "OK" to { d: Dialog ->
+                    if (Config.import(this, input.text.toString())) {
+                        WatchService.push(this)
+                        toast(tr("読み込んだ", "Imported"))
+                        d.dismiss()
+                        recreate() // reflect checkboxes immediately
+                    } else toast(tr("読み込めなかった", "Could not import"))
+                }
+            ))
     }
 
     private fun addPresets() {
@@ -1806,37 +2017,50 @@ class MainActivity : Activity() {
         renderPage()
     }
 
-    // ---- tappable row dialog (new UI components) ----
+    // ---- tappable row dialog (sheet style) ----
     private fun rowDialog(title: String, rows: List<Pair<String, String>>,
                           onPick: (Int) -> Unit) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-        }
-        val dialog = AlertDialog.Builder(this).setTitle(title)
-            .setView(ScrollView(this).apply { addView(box) }).create()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var dialog: Dialog
         rows.forEachIndexed { i, (label, value) ->
+            val selected = value == "✓"
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = roundBg(pal.cardAlt, 16)
-                setPadding(dp(14), dp(12), dp(10), dp(12))
+                background = rippleBg(
+                    if (selected) pal.primaryContainer else pal.cardAlt, 16)
+                setPadding(dp(14), dp(13), dp(10), dp(13))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(8) }
                 isClickable = true
                 addView(TextView(this@MainActivity).apply {
-                    text = label; textSize = 15f; setTextColor(pal.text)
+                    text = label; textSize = 15f
+                    setTextColor(if (selected) pal.onPrimaryContainer else pal.text)
+                    if (selected) typeface = Typeface.DEFAULT_BOLD
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                if (value.isNotEmpty()) addView(badge(value))
+                if (value.isNotEmpty() && !selected) addView(badge(value))
                 addView(TextView(this@MainActivity).apply {
-                    text = "›"; textSize = 20f; setTextColor(pal.textSub)
+                    text = if (selected) "✓" else "›"
+                    textSize = 18f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(if (selected) accent else pal.textSub)
                     setPadding(dp(6), 0, dp(2), 0)
                 })
                 setOnClickListener { dialog.dismiss(); onPick(i) }
             }
             box.addView(row)
         }
-        dialog.show()
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(box)
+        }
+        dialog = sheet(title, scroll)
+        scroll.post {
+            if (scroll.height > dp(480)) {
+                scroll.layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(480))
+            }
+        }
     }
 
     private fun pickDetail(e: Entry) {
@@ -1921,6 +2145,9 @@ class MainActivity : Activity() {
                 setPadding(0, dp(4), 0, dp(4))
             }
             val cb = CheckBox(this).apply {
+                buttonTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(accent, pal.outline))
                 if (key != null) {
                     isChecked = prefs.getBoolean(key, false)
                     setOnCheckedChangeListener { _, v ->
@@ -1936,7 +2163,8 @@ class MainActivity : Activity() {
             if (open != null) r.addView(Button(this).apply {
                 text = tr("開く", "Open"); isAllCaps = false; textSize = 13f
                 setTextColor(pal.onPrimaryContainer)
-                background = roundBg(pal.primaryContainer, 14)
+                background = rippleBg(pal.primaryContainer, 20)
+                stateListAnimator = null
                 minHeight = dp(40)
                 setOnClickListener { open() }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -2034,35 +2262,101 @@ class MainActivity : Activity() {
             .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
             .distinctBy { it.first }
             .sortedBy { it.second.lowercase() }
-        val search = EditText(this).apply { hint = tr("検索", "Search") }
-        val list = ListView(this)
-        var filtered = apps
-        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, apps.map { it.second }.toMutableList())
-        list.adapter = adapter
-        val box = LinearLayout(this).apply {
+        val search = EditText(this).apply {
+            hint = tr("検索", "Search")
+            setHintTextColor(pal.textSub); setTextColor(pal.text)
+            textSize = 15f
+            background = roundBg(pal.cardAlt, 24)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setSingleLine(true)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listBox)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(480))
+        }
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(search)
-            addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1200))
+            addView(scroll)
         }
-        val dialog = AlertDialog.Builder(this).setTitle(tr("アプリを選択", "Choose an app")).setView(box).create()
+        lateinit var dialog: Dialog
+        fun rebuild(q: String) {
+            listBox.removeAllViews()
+            val filtered = if (q.isEmpty()) apps else apps.filter {
+                it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
+            }
+            if (filtered.isEmpty()) {
+                listBox.addView(labelText(
+                    tr("見つからない", "No matches"), 14f, sub = true).apply {
+                    gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(16))
+                })
+                return
+            }
+            for ((pkg, label) in filtered) {
+                val already = entries.any { it.pkg == pkg }
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rippleBg(pal.cardAlt, 16)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) }
+                    isClickable = true
+                    alpha = if (already) 0.55f else 1f
+                }
+                val icon = ImageView(this@MainActivity).apply {
+                    background = roundBg(pal.cardAlt, 12)
+                    clipToOutline = true
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                try { icon.setImageDrawable(packageManager.getApplicationIcon(pkg)) }
+                catch (_: Exception) {}
+                row.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)))
+                val texts = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), 0, 0, 0)
+                }
+                texts.addView(TextView(this@MainActivity).apply {
+                    text = label; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(pal.text); maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                texts.addView(TextView(this@MainActivity).apply {
+                    text = pkg; textSize = 11f; setTextColor(pal.textSub)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                whitelistBadge(pkg)?.let { texts.addView(badge(it)) }
+                row.addView(texts, LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (already) row.addView(badge(tr("追加済み", "Added")))
+                row.setOnClickListener {
+                    if (!already) {
+                        entries.add(Entry(pkg, label, 60, 120))
+                        changed()
+                    }
+                    dialog.dismiss()
+                }
+                listBox.addView(row)
+            }
+        }
+        rebuild("")
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
-                val q = s?.toString()?.lowercase() ?: ""
-                filtered = if (q.isEmpty()) apps else apps.filter { it.second.lowercase().contains(q) || it.first.lowercase().contains(q) }
-                adapter.clear(); adapter.addAll(filtered.map { it.second }); adapter.notifyDataSetChanged()
+                rebuild(s?.toString()?.lowercase() ?: "")
             }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-        list.setOnItemClickListener { _, _, pos, _ ->
-            val app = filtered[pos]
-            if (entries.none { it.pkg == app.first }) {
-                entries.add(Entry(app.first, app.second, 60, 120))
-                changed()
-            }
-            dialog.dismiss()
-        }
-        dialog.show()
+        dialog = sheet(tr("アプリを選択", "Choose an app"), col)
     }
 
     @Deprecated("Deprecated in Java")

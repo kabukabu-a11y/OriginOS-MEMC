@@ -36,6 +36,9 @@ GameCubeのフレーム補間白名单は中国版のパッケージ名だけ登
 ### 設定インポートの安全対策
 共有された設定JSONを読み込んでも、rootモードとIntent APIトークンは取り込まれないようにしました（実行方式は端末側の設定が維持されます）。書き出しにもrootモードを含めません。
 
+### UI改善とAndroid 15対応
+ダイアログ類（アプリ選択、セルフテスト、端末調査ダンプなど）を本体デザインに合わせた角丸シートに統一しました。アプリ選択ではアイコンと白名单バッジも表示されます。本体のカード・ボタン・スイッチの見た目も整え、Android 15のedge-to-edge表示と予測型戻るジェスチャに対応しました（targetSdk 35）。
+
 ---
 
 ## English
@@ -69,3 +72,6 @@ Ray-tracing original values are now saved before any write, so they can be resto
 
 ### Safer settings import
 Importing a shared settings JSON no longer takes over root mode or the Intent API token; the execution backend stays a local decision on each device. Exports no longer include root mode either.
+
+### UI refresh and Android 15 support
+All dialogs (app picker, self-test, device probe dump, and more) now use rounded sheets matching the main UI; the app picker also shows icons and whitelist badges. Cards, buttons, and switches were polished, and the app now supports Android 15 edge-to-edge display and the predictive back gesture (targetSdk 35).
