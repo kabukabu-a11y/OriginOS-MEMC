@@ -712,8 +712,8 @@ class MainActivity : Activity() {
             })
             addView(head)
             addView(labelText(tr(
-                "Picasso系スタック（libpicasso / jlogic / FrameInterConfigList）が見つからなかった。fi値を書いても補間を処理する側がいないので、この端末では効かない可能性が高い。",
-                "No Picasso stack found (libpicasso / jlogic / FrameInterConfigList). The fi values can be written, but nothing processes them, so interpolation likely will not work on this device."), 14f, sub = true))
+                "Picasso系スタック（libpicasso / jlogic）が見つからなかった。fi値を書いても補間を処理する側がいないので、この端末では効かない可能性が高い。",
+                "No Picasso stack found (libpicasso / jlogic). The fi values can be written, but nothing processes them, so interpolation likely will not work on this device."), 14f, sub = true))
             addView(outlinedButton(tr("今後表示しない（自動チェック停止）", "Don't show again (stop auto check)")) {
                 prefs.edit().putBoolean("picassoCheck", false).apply()
                 warnDismissed = true; warnCard?.visibility = View.GONE

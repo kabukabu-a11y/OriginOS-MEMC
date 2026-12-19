@@ -116,8 +116,10 @@ public class FiService extends IFiService.Stub {
     // and Hz votes at the panel's real maximum. Default on.
     private volatile boolean hzAutoDetect = true;
     private volatile int panelHz = 0;
-    // Picasso stack presence (libpicasso / jlogic service / gamecube
-    // config). Without it fi values are written but nothing consumes them.
+    // Picasso stack presence (libpicasso / jlogic service). The gamecube
+    // config alone is not enough: dump analysis 2026-12-20 showed devices
+    // with a small FrameInterConfigList but no libpicasso do not interpolate.
+    // Without the stack fi values are written but nothing consumes them.
     private volatile boolean picassoCheck = true;
     private volatile boolean picassoChecked = false, picassoOk = false;
     private volatile int ecoState = -999; // switchState of current pkg, -999 = unknown
@@ -259,12 +261,10 @@ public class FiService extends IFiService.Stub {
     private void checkPicasso() {
         picassoChecked = true;
         String out = exec("sh", "-c",
-            "ls /vendor/lib64 2>/dev/null | grep -i picasso; " +
-            "service list 2>/dev/null | grep -i jlogic; " +
-            "ls /system/etc/gamecube/ 2>/dev/null");
+            "ls /vendor/lib64 /vendor/lib /system/lib64 2>/dev/null | grep -i picasso; " +
+            "service list 2>/dev/null | grep -iE 'picasso|jlogic'");
         String low = out == null ? "" : out.toLowerCase();
-        picassoOk = low.contains("picasso") || low.contains("jlogic")
-                || low.contains("frameinterconfiglist");
+        picassoOk = low.contains("picasso") || low.contains("jlogic");
     }
 
     private void checkCompat() {
