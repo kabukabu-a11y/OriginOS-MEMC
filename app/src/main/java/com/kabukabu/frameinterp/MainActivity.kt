@@ -1674,6 +1674,16 @@ class MainActivity : Activity() {
     /** Confirmation form for sending the probe dump to the developer's
      *  intake endpoint. Nothing is sent until the user checks consent
      *  and taps Send; the dump itself was just shown in full. */
+    private fun findButtonByText(root: View, text: String): Button? {
+        if (root is Button && root.text?.toString() == text) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findButtonByText(root.getChildAt(i), text)?.let { return it }
+            }
+        }
+        return null
+    }
+
     private fun sendDumpDialog(dump: String) {
         if (dumpSending) {
             toast(tr("送信中…", "Sending…")); return
@@ -1708,6 +1718,7 @@ class MainActivity : Activity() {
         val xInput = dumpInput("@example")
         form.addView(xInput)
         val consent = CheckBox(this).apply {
+            isChecked = false
             text = tr("送信内容を、OriginOS-MEMCの対応端末・不具合の調査目的で利用することに同意する",
                 "I agree that the submitted dump may be used to investigate OriginOS-MEMC device support and bugs")
             textSize = 13f; setTextColor(pal.text)
@@ -1723,10 +1734,11 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(560))
             }
         }
-        sheet(tr("ダンプを開発者へ送信", "Send dump to developer"), scroll,
+        val sendLabel = tr("送信する", "Send")
+        val dialog = sheet(tr("ダンプを開発者へ送信", "Send dump to developer"), scroll,
             listOf(
                 tr("キャンセル", "Cancel") to { d: Dialog -> d.dismiss() },
-                tr("送信する", "Send") to { d: Dialog ->
+                sendLabel to { d: Dialog ->
                     val xId = xInput.text.toString().trim()
                     when {
                         !consent.isChecked -> toast(tr(
@@ -1737,15 +1749,23 @@ class MainActivity : Activity() {
                                 "The X ID format is invalid (you can leave it blank)"))
                         else -> {
                             val result = results.getOrNull(resultGroup.checkedRadioButtonId)?.first ?: ""
+                            val agreed = consent.isChecked
                             d.dismiss()
-                            submitDump(dump, result, noteInput.text.toString().trim(), xId)
+                            submitDump(dump, result, noteInput.text.toString().trim(), xId, agreed)
                         }
                     }
                 }
             ))
+        // The send button stays disabled until consent is checked, so
+        // there is no way to submit first and agree later.
+        val sendButton = dialog.window?.decorView?.let { findButtonByText(it, sendLabel) }
+        sendButton?.apply { isEnabled = false; alpha = 0.4f }
+        consent.setOnCheckedChangeListener { _, checked ->
+            sendButton?.apply { isEnabled = checked; alpha = if (checked) 1f else 0.4f }
+        }
     }
 
-    private fun submitDump(dump: String, result: String, note: String, xId: String) {
+    private fun submitDump(dump: String, result: String, note: String, xId: String, consent: Boolean) {
         dumpSending = true
         toast(tr("送信中…", "Sending…"))
         Thread {
@@ -1760,7 +1780,7 @@ class MainActivity : Activity() {
                     .put("result", result)
                     .put("note", note)
                     .put("xId", xId)
-                    .put("consent", true)
+                    .put("consent", consent)
                     .put("website", "")
                     .toString()
                 val conn = java.net.URL("https://kabukabu.dpdns.org/api/memc-dump")
