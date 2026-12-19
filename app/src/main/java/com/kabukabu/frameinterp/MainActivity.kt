@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var diagView: TextView
     private var adjustBtn: Button? = null
     private val handler = Handler(Looper.getMainLooper())
+    private var dumpSending = false
     private val prefs get() = Config.prefs(this)
 
     private fun changed() { Config.save(this, entries); render(); WatchService.push(this) }
@@ -846,8 +847,8 @@ class MainActivity : Activity() {
                 outlinedButton(tr("GitHubでIssueを報告", "Report an issue on GitHub")) { reportIssue() }
             ))
             addView(labelText(tr(
-                "端末調査ダンプは、端末の補間まわり（Picasso・白名单・ecosystem・XPQ等）を読み取り専用で調べ、Issueに貼れるテキストにする。シリアル等の個人情報は含めない。",
-                "The device probe dump inspects this device's interpolation stack (Picasso, whitelists, ecosystem, XPQ, ...) read-only and produces text you can paste into an issue. No serial numbers or personal data are included."), 13f, sub = true))
+                "端末調査ダンプは、端末の補間まわり（Picasso・白名单・ecosystem・XPQ等）を読み取り専用で調べる。コピーしてIssueに貼るか、確認して開発者へ直接送信できる。シリアル等の個人情報は含めない。",
+                "The device probe dump inspects this device's interpolation stack (Picasso, whitelists, ecosystem, XPQ, ...) read-only. Copy it into an issue, or review and send it directly to the developer. No serial numbers or personal data are included."), 13f, sub = true))
             addView(tonalButton(tr("端末調査ダンプ（補間まわりの構成）", "Device probe dump (interpolation stack)")) { deviceDump() })
             addView(tonalButton(tr("セルフテスト", "Self-test")) { selfTest() })
         })
@@ -1632,15 +1633,193 @@ class MainActivity : Activity() {
                 else append("\n").append(shellOut.trim())
             }
             handler.post {
+                val canSend = !shellOut.isNullOrBlank() && text.contains("=== done ===")
+                val buttons = mutableListOf<Pair<String, (Dialog) -> Unit>>(
+                    tr("閉じる", "Close") to { d: Dialog -> d.dismiss() },
+                    tr("コピー", "Copy") to { _: Dialog ->
+                        copy(text); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
+                )
+                if (canSend) buttons += tr("開発者へ送信", "Send to developer") to { d: Dialog ->
+                    d.dismiss(); sendDumpDialog(text)
+                }
                 sheet(tr("端末調査ダンプ", "Device probe dump"),
                     textBlock(text, mono = true, size = 11f, selectable = true),
-                    listOf(
-                        tr("閉じる", "Close") to { d: Dialog -> d.dismiss() },
-                        tr("クリップボードにコピー", "Copy to clipboard") to { _: Dialog ->
-                            copy(text); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
-                    ))
+                    buttons)
             }
         }.start()
+    }
+
+    private fun dumpInput(hint: String, multiline: Boolean = false) = EditText(this).apply {
+        this.hint = hint
+        setHintTextColor(pal.textSub); setTextColor(pal.text)
+        textSize = 14f
+        background = roundBg(pal.cardAlt, 16)
+        setPadding(dp(14), dp(11), dp(14), dp(11))
+        if (multiline) {
+            minLines = 2; maxLines = 4
+            gravity = Gravity.TOP
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            filters = arrayOf(android.text.InputFilter.LengthFilter(500))
+        } else {
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) }
+    }
+
+    /** Confirmation form for sending the probe dump to the developer's
+     *  intake endpoint. Nothing is sent until the user checks consent
+     *  and taps Send; the dump itself was just shown in full. */
+    private fun sendDumpDialog(dump: String) {
+        if (dumpSending) {
+            toast(tr("送信中…", "Sending…")); return
+        }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        form.addView(labelText(tr(
+            "上の画面で確認した端末調査ダンプを、開発者の受付ページへ送信する。送信内容は公開されず、対応端末・不具合の調査だけに使われ、90日以内に削除される。シリアル番号やアカウント情報は含まれない。",
+            "Send the device probe dump you just reviewed to the developer's intake page. It is not published, is used only to investigate device support and bugs, and is deleted within 90 days. It contains no serial numbers or account information."), 13f, sub = true))
+        form.addView(labelText(tr("フレーム補間は効きましたか？（任意）",
+            "Did frame interpolation work? (optional)"), 14f))
+        val results = listOf(
+            "" to tr("未選択", "Not selected"),
+            "worked" to tr("効いた", "It worked"),
+            "not-worked" to tr("効かなかった", "It did not work"),
+            "untested" to tr("まだ試していない", "Not tested yet")
+        )
+        val resultGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        results.forEachIndexed { i, (_, label) ->
+            resultGroup.addView(RadioButton(this).apply {
+                id = i; text = label; textSize = 14f; setTextColor(pal.text)
+                buttonTintList = ColorStateList.valueOf(pal.primary)
+                setPadding(dp(4), dp(2), dp(4), dp(2))
+            })
+        }
+        resultGroup.check(0)
+        form.addView(resultGroup)
+        form.addView(labelText(tr("補足（任意）", "Note (optional)"), 14f))
+        val noteInput = dumpInput(tr("例：対象ゲーム名・モード・症状など",
+            "e.g. game name, mode, symptoms"), multiline = true)
+        form.addView(noteInput)
+        form.addView(labelText(tr("XのID（任意・連絡先）", "X ID (optional, for follow-up)"), 14f))
+        val xInput = dumpInput("@example")
+        form.addView(xInput)
+        val consent = CheckBox(this).apply {
+            text = tr("送信内容を、OriginOS-MEMCの対応端末・不具合の調査目的で利用することに同意する",
+                "I agree that the submitted dump may be used to investigate OriginOS-MEMC device support and bugs")
+            textSize = 13f; setTextColor(pal.text)
+            buttonTintList = ColorStateList.valueOf(pal.primary)
+            setPadding(dp(4), dp(10), dp(4), dp(4))
+        }
+        form.addView(consent)
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(form)
+            post {
+                if (height > dp(560)) layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(560))
+            }
+        }
+        sheet(tr("ダンプを開発者へ送信", "Send dump to developer"), scroll,
+            listOf(
+                tr("キャンセル", "Cancel") to { d: Dialog -> d.dismiss() },
+                tr("送信する", "Send") to { d: Dialog ->
+                    val xId = xInput.text.toString().trim()
+                    when {
+                        !consent.isChecked -> toast(tr(
+                            "送信内容の取り扱いに同意してから送信してね",
+                            "Please agree to the handling of the submitted dump first"))
+                        xId.isNotEmpty() && !Regex("^@?[A-Za-z0-9_]{1,15}$").matches(xId) ->
+                            toast(tr("XのIDの形式が正しくない（空欄でも送信できる）",
+                                "The X ID format is invalid (you can leave it blank)"))
+                        else -> {
+                            val result = results.getOrNull(resultGroup.checkedRadioButtonId)?.first ?: ""
+                            d.dismiss()
+                            submitDump(dump, result, noteInput.text.toString().trim(), xId)
+                        }
+                    }
+                }
+            ))
+    }
+
+    private fun submitDump(dump: String, result: String, note: String, xId: String) {
+        dumpSending = true
+        toast(tr("送信中…", "Sending…"))
+        Thread {
+            var okId: String? = null
+            var error: String? = null
+            try {
+                val ver = try {
+                    packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+                } catch (_: Exception) { "?" }
+                val payload = org.json.JSONObject()
+                    .put("dump", dump)
+                    .put("result", result)
+                    .put("note", note)
+                    .put("xId", xId)
+                    .put("consent", true)
+                    .put("website", "")
+                    .toString()
+                val conn = java.net.URL("https://kabukabu.dpdns.org/api/memc-dump")
+                    .openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 15000; conn.readTimeout = 15000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.setRequestProperty("X-OriginOS-MEMC-Client", "android/$ver")
+                conn.setRequestProperty("User-Agent", "OriginOS-MEMC/$ver Android")
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.readText() ?: ""
+                val json = try { org.json.JSONObject(body) } catch (_: Exception) { null }
+                if (code in 200..299 && json?.optBoolean("ok") == true) {
+                    okId = json.optString("id")
+                } else {
+                    error = dumpErrorMessage(json?.optString("code") ?: "")
+                }
+            } catch (_: Exception) {
+                error = tr("送信できなかった。通信環境を確認してもう一度試してね",
+                    "Could not send. Check your connection and try again")
+            }
+            handler.post {
+                dumpSending = false
+                val id = okId
+                if (!id.isNullOrEmpty()) {
+                    sheet(tr("ダンプを開発者へ送信", "Send dump to developer"),
+                        textBlock(tr("送信ありがとうございました。受付ID: ",
+                            "Thank you for sending. Receipt ID: ") + id +
+                            tr("（削除希望の連絡時に使います）",
+                                " (use this ID if you ask for deletion)")),
+                        listOf(
+                            tr("閉じる", "Close") to { d: Dialog -> d.dismiss() },
+                            tr("受付IDをコピー", "Copy receipt ID") to { _: Dialog ->
+                                copy(id); toast(tr("クリップボードにコピーした", "Copied to clipboard")) }
+                        ))
+                } else {
+                    sheet(tr("送信できなかった", "Could not send"),
+                        textBlock(error ?: tr("送信できなかった。通信環境を確認してもう一度試してね",
+                            "Could not send. Check your connection and try again")),
+                        listOf(tr("閉じる", "Close") to { d: Dialog -> d.dismiss() }))
+                }
+            }
+        }.start()
+    }
+
+    private fun dumpErrorMessage(code: String): String = when (code) {
+        "rate_limited" -> tr("短時間に送信が集中している。1時間ほど待ってからもう一度試してね",
+            "Too many submissions in a short time. Please wait about an hour and try again")
+        "invalid_dump" -> tr("ダンプとして読み取れなかった。サービスを開始した状態で取り直してね",
+            "The dump could not be read. Start the service and take it again")
+        "invalid_x_id" -> tr("XのIDの形式が正しくない（空欄でも送信できる）",
+            "The X ID format is invalid (you can leave it blank)")
+        "consent_required" -> tr("送信内容の取り扱いに同意してから送信してね",
+            "Please agree to the handling of the submitted dump first")
+        else -> tr("送信できなかった。通信環境を確認してもう一度試してね",
+            "Could not send. Check your connection and try again")
     }
 
     /** Shell for deviceDump. Read-only only. § stands in for the shell
