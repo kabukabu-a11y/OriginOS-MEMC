@@ -56,6 +56,9 @@ public class FiService extends IFiService.Stub {
     private volatile boolean paused;
     private volatile boolean hzLock = false;
     private volatile boolean srOn = false;
+    // Experimental ray-tracing force (XPQ / light_track keys).
+    private volatile boolean rtForce = false;
+    private volatile boolean rtApplied = false;
     private volatile int hotLimit = 450;
     private volatile String hotSource = "battery"; // battery|cpu|gpu|max
     private volatile int manualHz = 0;
@@ -180,9 +183,10 @@ public class FiService extends IFiService.Stub {
             boolean newHzLock = o.optBoolean("hzLock", false);
             boolean newSr = o.optBoolean("sr", false);
             boolean newEco = o.optBoolean("ecoRewrite", true);
+            boolean newRt = o.optBoolean("rtForce", false);
             String oldKey = cur == null ? null : cur.key();
             int oldCap = effCap();
-            boolean globalsChanged = newHzLock != hzLock || newSr != srOn || newEco != ecoRewrite;
+            boolean globalsChanged = newHzLock != hzLock || newSr != srOn || newEco != ecoRewrite || newRt != rtForce;
             ecoRewrite = newEco;
             hzAutoDetect = o.optBoolean("hzAutoDetect", true);
             panelHz = o.optInt("panelHz", 0);
@@ -193,6 +197,7 @@ public class FiService extends IFiService.Stub {
             games = g;
             hzLock = newHzLock;
             srOn = newSr;
+            rtForce = newRt;
             hotLimit = o.optInt("hot", 450);
             hotSource = o.optString("hotSource", "battery");
             manualHz = o.optInt("manualHz", 0);
@@ -447,6 +452,10 @@ public class FiService extends IFiService.Stub {
             o.put("maybeIneffective", maybeIneffective);
             o.put("hzAvoided", hzAvoidedPkg);
             o.put("hzAvoidedAt", hzAvoidedAt);
+            o.put("rtForce", rtForce); o.put("rtApplied", rtApplied);
+            o.put("xpqValue", get("global", "xpq_value_from_gamecube"));
+            o.put("officialLoaded", officialLoaded);
+            o.put("officialCount", officialPkgs.size());
             o.put("official", officialPkgs.contains(pkg));
             o.put("officialPkgs", String.join(",", officialPkgs));
             synchronized (overwriteHistory) { o.put("overwriteHistory", String.join("\n", overwriteHistory)); }
@@ -513,6 +522,7 @@ public class FiService extends IFiService.Stub {
     }
     private void restoreSnapshot() {
         restoreEcosystem();
+        restoreRayTracing();
         File f = new File(SNAPSHOT);
         if (!f.exists()) return;
         try (BufferedReader r = new BufferedReader(new FileReader(f))) {
@@ -784,6 +794,149 @@ public class FiService extends IFiService.Stub {
             observerOn = true;
         } catch (Throwable ignored) {}
     }
+    // ---- experimental ray-tracing force (XPQ / light_track) ----
+    // On iQOO Pad Ultra (checked 2026-12-18) the ray-tracing whitelist
+    // lives in settings: global gamecube_light_track_list (JSON) plus
+    // xpq_*_whitelist_apps (';'-joined), with xpq_value_from_gamecube
+    // as the current-value key (same shape as vsr_value_from_gamecube)
+    // and secure gamecube_frame_interpolation_for_xpq holding an
+    // FI-style value. This adds the current game (and its CN alias) to
+    // those lists and writes the current-value keys, mirroring how SR
+    // is forced. Whether the display chip then actually enables ray
+    // tracing for a non-whitelisted game is unverified on real
+    // hardware; the UI labels it experimental. Every original value
+    // is snapshotted to a file before the first write and restored by
+    // restoreRayTracing() (stop/reset/destroy/fiOff via
+    // restoreSnapshot), including deleting keys we created.
+    private static final String RT_SNAPSHOT = "/data/local/tmp/originos-memc-rt.json";
+    private static final String[][] RT_LIST_KEYS = {
+        {"global", "xpq_whitelist_apps"},
+        {"global", "xpq_dynamic_whitelist_apps"},
+        {"global", "xpq_vulkan_whitelist_apps"},
+        {"global", "xpq_vulkan_dynamic_whitelist_apps"},
+    };
+    private final Map<String, String> rtOriginals = new HashMap<>(); // "ns/key" -> original, null = absent
+    private boolean rtLoaded = false;
+
+    private void loadRtSnapshot() {
+        if (rtLoaded) return;
+        rtLoaded = true;
+        File f = new File(RT_SNAPSHOT);
+        if (!f.exists()) return;
+        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+            JSONObject o = new JSONObject(r.readLine());
+            for (java.util.Iterator<String> it = o.keys(); it.hasNext();) {
+                String k = it.next();
+                rtOriginals.put(k, o.isNull(k) ? null : o.getString(k));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void saveRtSnapshot() {
+        try {
+            if (rtOriginals.isEmpty()) { new File(RT_SNAPSHOT).delete(); return; }
+            JSONObject o = new JSONObject();
+            for (Map.Entry<String, String> e : rtOriginals.entrySet())
+                o.put(e.getKey(), e.getValue() == null ? JSONObject.NULL : e.getValue());
+            try (FileWriter w = new FileWriter(RT_SNAPSHOT)) { w.write(o.toString()); }
+        } catch (Exception ignored) {}
+    }
+
+    /** Snapshot the current value of ns/key the first time we touch it.
+     *  Returns the current value ("null" when absent). */
+    private String rtSnapshot(String ns, String key) {
+        String cur = get(ns, key);
+        String id = ns + "/" + key;
+        if (!rtOriginals.containsKey(id))
+            rtOriginals.put(id, (cur == null || cur.isEmpty() || cur.equals("null")) ? null : cur);
+        return cur;
+    }
+
+    private void applyRayTracing() {
+        try {
+            loadRtSnapshot();
+            String alias = gpuPkg();
+            String[] targets = alias.equals(pkg) ? new String[]{pkg} : new String[]{pkg, alias};
+            // 1) light_track JSON list
+            String raw = rtSnapshot("global", "gamecube_light_track_list");
+            JSONObject root;
+            try { root = (raw == null || raw.equals("null") || raw.isEmpty())
+                    ? new JSONObject().put("version", 1).put("gameList", new JSONArray())
+                    : new JSONObject(raw); }
+            catch (Exception e) { root = null; }
+            if (root != null) {
+                JSONArray list = root.optJSONArray("gameList");
+                if (list == null) { list = new JSONArray(); root.put("gameList", list); }
+                boolean changed = false;
+                for (String target : targets) {
+                    boolean present = false;
+                    for (int i = 0; i < list.length(); i++) {
+                        JSONObject e = list.optJSONObject(i);
+                        if (e != null && target.equals(e.optString("pkgName"))) { present = true; break; }
+                    }
+                    if (!present) {
+                        // Field shape copied from official entries on
+                        // Pad Ultra; label is unknown so the package
+                        // name stands in, index is a large unused-ish
+                        // value (official entries use up to 10000).
+                        list.put(new JSONObject()
+                                .put("pkgName", target).put("label", target)
+                                .put("channel", "#").put("conflict", 1)
+                                .put("depressFps", 0).put("targetFps", 0)
+                                .put("index", 9999)
+                                .put("overHeatTemperature", 47.5)
+                                .put("coolDownTemperature", 44.0));
+                        changed = true;
+                    }
+                }
+                if (changed) put("global", "gamecube_light_track_list", root.toString());
+            }
+            // 2) xpq whitelist lists (';'-joined package names)
+            for (String[] k : RT_LIST_KEYS) {
+                String cur = rtSnapshot(k[0], k[1]);
+                java.util.List<String> names = new ArrayList<>();
+                if (cur != null && !cur.equals("null") && !cur.isEmpty())
+                    for (String n : cur.split(";")) if (!n.trim().isEmpty()) names.add(n.trim());
+                boolean changed = false;
+                for (String target : targets)
+                    if (!names.contains(target)) { names.add(target); changed = true; }
+                if (changed) put(k[0], k[1], String.join(";", names));
+            }
+            // 3) current-value keys, mirroring the SR force
+            rtSnapshot("global", "xpq_value_from_gamecube");
+            put("global", "xpq_value_from_gamecube", "1");
+            rtSnapshot("secure", "gamecube_frame_interpolation_for_xpq");
+            if (src > 0) put("secure", "gamecube_frame_interpolation_for_xpq", fiValue());
+            rtApplied = true;
+            saveRtSnapshot();
+        } catch (Throwable ignored) {}
+    }
+
+    /** Put every snapshotted ray-tracing key back (deleting keys we
+     *  created). Called from restoreSnapshot(). Never throws. */
+    private void restoreRayTracing() {
+        try {
+            loadRtSnapshot();
+            if (rtOriginals.isEmpty()) { rtApplied = false; return; }
+            for (Map.Entry<String, String> e : rtOriginals.entrySet()) {
+                String[] parts = e.getKey().split("/", 2);
+                if (parts.length != 2) continue;
+                try {
+                    if (e.getValue() == null) {
+                        exec("content", "delete", "--uri", "content://settings/" + parts[0],
+                                "--where", "name='" + parts[1] + "'");
+                        exec("settings", "delete", parts[0], parts[1]);
+                    } else {
+                        put(parts[0], parts[1], e.getValue());
+                    }
+                } catch (Throwable ignored) {}
+            }
+            rtOriginals.clear();
+            rtApplied = false;
+            saveRtSnapshot();
+        } catch (Throwable ignored) {}
+    }
+
     private void loadOfficialList() {
         officialLoaded = true;
         try {
@@ -799,35 +952,9 @@ public class FiService extends IFiService.Stub {
         } catch (Throwable ignored) {}
     }
     private String fiValue() { return "1:3:" + pid + ":" + src + ":" + dst; }
-    // GameCube keys on package name, and its frame-interpolation
-    // whitelist (FrameInterConfigList.xml, checked on iQOO Pad Ultra
-    // 2026-12-18) usually registers only the CN package name. For games
-    // whose global name is not whitelisted but whose CN name is, write
-    // the CN name in gpu_memc_frame_rate (and apply the ecosystem
-    // rewrite to both names). Games whitelisted under both names
-    // (e.g. Genshin Impact) and games whitelisted under neither
-    // (e.g. Silver Palace) are intentionally not listed.
-    private static final Map<String, String> PKG_ALIASES = new HashMap<>();
-    static {
-        PKG_ALIASES.put("com.HoYoverse.Nap", "com.miHoYo.Nap");                    // Zenless Zone Zero
-        PKG_ALIASES.put("com.HoYoverse.hkrpgoversea", "com.miHoYo.hkrpg");         // Honkai: Star Rail
-        PKG_ALIASES.put("com.miHoYo.bh3global", "com.miHoYo.bh3");                 // Honkai Impact 3rd (global)
-        PKG_ALIASES.put("com.miHoYo.bh3oversea", "com.miHoYo.bh3");                // Honkai Impact 3rd (SEA)
-        PKG_ALIASES.put("com.miHoYo.bh3rdJP", "com.miHoYo.bh3");                   // Honkai Impact 3rd (JP)
-        PKG_ALIASES.put("com.kurogame.wutheringwaves.global", "com.kurogame.mingchao"); // Wuthering Waves
-        PKG_ALIASES.put("com.kurogame.gplay.punishing.grayraven.en", "com.kurogame.haru.hero"); // Punishing: Gray Raven
-        PKG_ALIASES.put("com.netease.idv.googleplay", "com.netease.dwrg");         // Identity V
-        PKG_ALIASES.put("com.tgc.sky.android", "com.netease.sky");                 // Sky: Children of the Light
-        PKG_ALIASES.put("com.blizzard.diablo.immortal", "com.netease.g67");        // Diablo Immortal
-        PKG_ALIASES.put("com.mojang.minecraftpe", "com.netease.x19");              // Minecraft
-        PKG_ALIASES.put("com.activision.callofduty.shooter", "com.tencent.tmgp.cod"); // Call of Duty: Mobile
-        PKG_ALIASES.put("com.proximabeta.mf.uamo", "com.tencent.mf.uam");          // Arena Breakout
-        PKG_ALIASES.put("com.netease.eggyparty", "com.netease.party");             // Eggy Party
-        PKG_ALIASES.put("com.riotgames.league.wildrift", "com.tencent.lolm");      // League of Legends: Wild Rift
-        PKG_ALIASES.put("com.supercell.clashroyale", "com.tencent.tmgp.supercell.clashroyale"); // Clash Royale
-        PKG_ALIASES.put("com.supercell.boombeach", "com.tencent.tmgp.supercell.boombeach");     // Boom Beach
-        PKG_ALIASES.put("com.supercell.hayday", "com.tencent.tmgp.supercell.hayday");           // Hay Day
-    }
+    // GameCube keys on package name; the alias table itself lives in
+    // Config.pkgAliases (single source, also used by the UI badges).
+    private static final Map<String, String> PKG_ALIASES = Config.INSTANCE.getPkgAliases();
     private String gpuPkg() {
         String alias = PKG_ALIASES.get(pkg);
         return alias != null ? alias : pkg;
@@ -947,6 +1074,7 @@ public class FiService extends IFiService.Stub {
             hzPhase = 0; hzCheckUntil = 0;
         }
         if (srFor()) { put("system", "vivo_sr_status", "2"); put("global", "vsr_value_from_gamecube", "1"); }
+        if (rtForce && !pkg.isEmpty()) applyRayTracing();
     }
     private void fiOff() { ineffectiveSamples = 0; maybeIneffective = false; hzCheckUntil = 0;
         hzPhase = 0; hzBaselineOut = -1; hzDropSamples = 0;

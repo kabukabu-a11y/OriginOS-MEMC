@@ -763,6 +763,11 @@ class MainActivity : Activity() {
             }
             addView(hzAvoidBtn)
             addView(switchRow("sr", false, tr("超解像（SR）もON（アプリ別設定が優先）", "Also turn on super resolution (per-app setting wins)")))
+            addView(switchRow("rtForce", false,
+                tr("レイトレ強制（実験的・効く保証なし）", "Force ray tracing (Experimental, may not work)")))
+            addView(labelText(tr(
+                "実験的: 対象アプリをレイトレ白名单（light_track / XPQ）へ追加して強制適用を試みる。元の値は保存し、停止時に必ず戻す。実機で効くかは未検証。",
+                "Experimental: adds the target app to the ray-tracing whitelist (light_track / XPQ) and tries to force it on. Original values are saved and always restored on stop. Unverified on real hardware."), 13f, sub = true))
             addView(switchRow("ecoRewrite", true,
                 tr("ecosystemのswitchStateを3に書き換える（補間が戻される端末向け）",
                     "Rewrite ecosystem switchState to 3 (for devices that reset interpolation)")))
@@ -1012,8 +1017,25 @@ class MainActivity : Activity() {
                 if (e.battDst > 0) add(tr("電池少: ${e.battSrc}→${e.battDst}", "low battery: ${e.battSrc}→${e.battDst}"))
                 if (e.chargeDst > 0) add(tr("充電中: ${e.chargeSrc}→${e.chargeDst}", "charging: ${e.chargeSrc}→${e.chargeDst}"))
             }
-            val official = WatchService.status?.optString("officialPkgs")?.split(",")?.contains(e.pkg) == true
-            if (official) badges.addView(badge(tr("公式対応", "Officially supported")))
+            // Whitelist / alias badge. When the service has read the
+            // device's FrameInterConfigList.xml, judge by that file;
+            // before that (or when it is unreadable) fall back to
+            // showing only whether an alias conversion exists.
+            val st = WatchService.status
+            val officialPkgs = st?.optString("officialPkgs")?.split(",")?.toSet() ?: emptySet()
+            val alias = Config.pkgAliases[e.pkg]
+            when {
+                e.pkg in officialPkgs ->
+                    badges.addView(badge(tr("公式対応（白名单入り）", "Officially supported (whitelisted)")))
+                alias != null && alias in officialPkgs ->
+                    badges.addView(badge(tr("名義変換で公式対応", "Official via name conversion")))
+                st?.optBoolean("officialLoaded") == true && officialPkgs.isNotEmpty() ->
+                    badges.addView(badge(
+                        if (alias != null) tr("白名单外（名義変換あり）", "Not whitelisted (name conversion available)")
+                        else tr("白名单外", "Not whitelisted")))
+                alias != null ->
+                    badges.addView(badge(tr("名義変換あり", "Name conversion available")))
+            }
             extra.forEach { badges.addView(badge(it)) }
             texts.addView(HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
@@ -1111,6 +1133,11 @@ class MainActivity : Activity() {
         sb.append("\n").append(tr("電池: ", "Battery: ")).append(o.optInt("battLevel")).append("%")
         if (o.optBoolean("charging")) sb.append(tr("（充電中）", " (charging)"))
         sb.append("\nmemc_effective=").append(o.optString("memcEffective"))
+        if (o.optBoolean("rtForce")) sb.append("\n").append(tr("レイトレ強制（実験的）: ", "Force ray tracing (Experimental): "))
+            .append(if (o.optBoolean("rtApplied")) tr("適用中", "applied") else tr("未適用", "not applied"))
+            .append(" xpq_value=").append(o.optString("xpqValue"))
+        if (o.optBoolean("officialLoaded")) sb.append("\n").append(tr("白名单件数: ", "Whitelist entries: "))
+            .append(o.optInt("officialCount"))
         if (o.optBoolean("official")) sb.append("\n").append(tr("公式対応リスト: あり", "Official list: yes"))
         if (o.optBoolean("maybeIneffective")) sb.append("\n").append(tr(
             "補間が効いていない可能性（出力が入力とほぼ同じ。表示チップ側で効いていて数えられない場合もある。別のカメラのスローモーションで画面を撮ると確認できる）",
@@ -1402,6 +1429,9 @@ class MainActivity : Activity() {
         echo "global gpu_memc_frame_rate=§(settings get global gpu_memc_frame_rate)"
         echo "global xpq_value_from_gamecube=§(settings get global xpq_value_from_gamecube)"
         echo "global vsr_value_from_gamecube=§(settings get global vsr_value_from_gamecube)"
+        echo "=== ray tracing (xpq/light_track) ==="
+        echo "global gamecube_light_track_list entries=§(settings get global gamecube_light_track_list | grep -o pkgName | wc -l)"
+        for k in xpq_whitelist_apps xpq_dynamic_whitelist_apps xpq_vulkan_whitelist_apps xpq_vulkan_dynamic_whitelist_apps xpq_gles_whitelist_apps xpq_conflict_list_apps; do echo "global §k=§(settings get global §k | cut -c1-500)"; done
         echo "=== related settings (lines truncated to 500 chars) ==="
         for ns in system global secure; do echo "-- §ns"; settings list §ns 2>/dev/null | grep -iE 'gamecube|memc|frame_interpolation|ecosystem|vsr|picasso|xpq|light_track' | cut -c1-500; done
         echo "=== gamecube package ==="

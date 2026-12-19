@@ -15,9 +15,12 @@ fun tr(ja: String, en: String): String {
     }
     I18n.table[ja]?.getOrNull(idx)?.let { return it }
     // Template strings: numbers in the source become '#' in the table key.
-    val nums = Regex("[0-9]+(?:\\.[0-9]+)?").findAll(ja).map { it.value }.toList()
+    // A dotted version (v1.18.0) is one number, not three: with a single
+    // optional fraction the key became "v#.#" and never matched "v#",
+    // so version notices fell back to English in zh/id/hi/pt/es/ru.
+    val nums = Regex("[0-9]+(?:\\.[0-9]+)*").findAll(ja).map { it.value }.toList()
     if (nums.isNotEmpty()) {
-        val key = ja.replace(Regex("[0-9]+(?:\\.[0-9]+)?"), "#")
+        val key = ja.replace(Regex("[0-9]+(?:\\.[0-9]+)*"), "#")
         I18n.table[key]?.getOrNull(idx)?.let { tpl ->
             var out = tpl
             for (n in nums) out = out.replaceFirst("#", n)
@@ -53,6 +56,35 @@ object Config {
         "am get-standby-bucket $pkg; echo done"
 
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("fi", Context.MODE_PRIVATE)
+
+    /** Global package name -> CN package name, for games whose CN name
+     *  is in GameCube's frame-interpolation whitelist
+     *  (FrameInterConfigList.xml, checked on iQOO Pad Ultra 2026-12-18)
+     *  but whose global name is not. FiService writes the CN name in
+     *  gpu_memc_frame_rate / ecosystem / ray-tracing keys; the UI uses
+     *  the same table for the whitelist badges, so keep it here as the
+     *  single source. Games whitelisted under both names (e.g. Genshin
+     *  Impact) and under neither (e.g. Silver Palace) are not listed. */
+    val pkgAliases: Map<String, String> = mapOf(
+        "com.HoYoverse.Nap" to "com.miHoYo.Nap",                    // Zenless Zone Zero
+        "com.HoYoverse.hkrpgoversea" to "com.miHoYo.hkrpg",         // Honkai: Star Rail
+        "com.miHoYo.bh3global" to "com.miHoYo.bh3",                 // Honkai Impact 3rd (global)
+        "com.miHoYo.bh3oversea" to "com.miHoYo.bh3",                // Honkai Impact 3rd (SEA)
+        "com.miHoYo.bh3rdJP" to "com.miHoYo.bh3",                   // Honkai Impact 3rd (JP)
+        "com.kurogame.wutheringwaves.global" to "com.kurogame.mingchao", // Wuthering Waves
+        "com.kurogame.gplay.punishing.grayraven.en" to "com.kurogame.haru.hero", // Punishing: Gray Raven
+        "com.netease.idv.googleplay" to "com.netease.dwrg",         // Identity V
+        "com.tgc.sky.android" to "com.netease.sky",                 // Sky: Children of the Light
+        "com.blizzard.diablo.immortal" to "com.netease.g67",        // Diablo Immortal
+        "com.mojang.minecraftpe" to "com.netease.x19",              // Minecraft
+        "com.activision.callofduty.shooter" to "com.tencent.tmgp.cod", // Call of Duty: Mobile
+        "com.proximabeta.mf.uamo" to "com.tencent.mf.uam",          // Arena Breakout
+        "com.netease.eggyparty" to "com.netease.party",             // Eggy Party
+        "com.riotgames.league.wildrift" to "com.tencent.lolm",      // League of Legends: Wild Rift
+        "com.supercell.clashroyale" to "com.tencent.tmgp.supercell.clashroyale", // Clash Royale
+        "com.supercell.boombeach" to "com.tencent.tmgp.supercell.boombeach",     // Boom Beach
+        "com.supercell.hayday" to "com.tencent.tmgp.supercell.hayday"            // Hay Day
+    )
 
     data class Entry(val pkg: String, val label: String, var src: Int, var dst: Int,
                      var hz: Int = 0, var sr: Int = -1, var hot: Int = 0, var autoDelay: Int = 0,
@@ -165,6 +197,7 @@ object Config {
             .put("hzAutoDetect", p.getBoolean("hzAutoDetect", true))
             .put("panelHz", panelHz(c))
             .put("picassoCheck", p.getBoolean("picassoCheck", true))
+            .put("rtForce", p.getBoolean("rtForce", false))
             .toString()
     }
 
