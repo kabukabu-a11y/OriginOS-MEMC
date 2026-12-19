@@ -30,6 +30,9 @@ GameCubeのフレーム補間白名单は中国版のパッケージ名だけ登
 ### 翻訳漏れ修正
 海外言語（中文/インドネシア語/ヒンディー語/ポルトガル語/スペイン語/ロシア語）で、新バージョン通知などバージョン番号を含む文が英語のまま表示される問題を修正しました。今回追加した画面の文字列も全言語対応しています。
 
+### 細かな修正
+レイトレ強制の元値保存を書き込み前に前倒しし、途中で落ちても復元できるようにしました。元の値が空文字のキーは復元時に削除せず空文字へ戻します。ホーム画面（ランチャー）を前面アプリとして記録しないようにし、テスト適用がランチャーに入らないようにしました。
+
 ### 設定インポートの安全対策
 共有された設定JSONを読み込んでも、rootモードとIntent APIトークンは取り込まれないようにしました（実行方式は端末側の設定が維持されます）。書き出しにもrootモードを含めません。
 
@@ -60,6 +63,9 @@ A new "Force ray tracing (Experimental, may not work)" setting (off by default) 
 
 ### Translation fixes
 Fixed version-number sentences (such as the new-version notice) staying in English in Chinese, Indonesian, Hindi, Portuguese, Spanish, and Russian. All strings added in this release are translated into every supported language.
+
+### Small fixes
+Ray-tracing original values are now saved before any write, so they can be restored even after a crash mid-write. Keys whose original value was an empty string are restored as empty instead of being deleted. The home screen (launcher) is no longer recorded as the foreground app, so test-apply cannot target the launcher.
 
 ### Safer settings import
 Importing a shared settings JSON no longer takes over root mode or the Intent API token; the execution backend stays a local decision on each device. Exports no longer include root mode either.

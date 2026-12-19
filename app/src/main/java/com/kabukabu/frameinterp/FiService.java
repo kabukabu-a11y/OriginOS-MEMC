@@ -853,18 +853,28 @@ public class FiService extends IFiService.Stub {
     }
 
     /** Snapshot the current value of ns/key the first time we touch it.
-     *  Returns the current value ("null" when absent). */
+     *  Returns the current value ("null" when absent). An originally
+     *  empty value ("") is kept distinct from an absent key (null):
+     *  restore deletes only absent keys and puts "" back as-is. */
     private String rtSnapshot(String ns, String key) {
         String cur = get(ns, key);
         String id = ns + "/" + key;
         if (!rtOriginals.containsKey(id))
-            rtOriginals.put(id, (cur == null || cur.isEmpty() || cur.equals("null")) ? null : cur);
+            rtOriginals.put(id, (cur == null || cur.equals("null")) ? null : cur);
         return cur;
     }
 
     private void applyRayTracing() {
         try {
             loadRtSnapshot();
+            // Snapshot every key we may write and persist it BEFORE the
+            // first put(), so a crash mid-write still leaves a complete
+            // restore file behind.
+            rtSnapshot("global", "gamecube_light_track_list");
+            for (String[] k : RT_LIST_KEYS) rtSnapshot(k[0], k[1]);
+            rtSnapshot("global", "xpq_value_from_gamecube");
+            rtSnapshot("secure", "gamecube_frame_interpolation_for_xpq");
+            saveRtSnapshot();
             String alias = gpuPkg();
             String[] targets = alias.equals(pkg) ? new String[]{pkg} : new String[]{pkg, alias};
             // 1) light_track JSON list
@@ -1234,6 +1244,29 @@ public class FiService extends IFiService.Stub {
     }
 
     // ---- foreground ----
+    // Home/launcher packages, resolved once. Without this, returning to
+    // the home screen under Shizuku detection would record the launcher
+    // as the last foreground app and a test-apply could target it.
+    private volatile Set<String> homePkgs;
+
+    private Set<String> homePkgs() {
+        Set<String> s = homePkgs;
+        if (s != null) return s;
+        s = new HashSet<>();
+        try {
+            if (ctx != null) {
+                android.content.Intent home = new android.content.Intent(
+                        android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_HOME);
+                for (android.content.pm.ResolveInfo ri : ctx.getPackageManager()
+                        .queryIntentActivities(home, 0))
+                    if (ri.activityInfo != null) s.add(ri.activityInfo.packageName);
+            }
+        } catch (Throwable ignored) {}
+        homePkgs = s;
+        return s;
+    }
+
     private String foregroundPkg() {
         String fg;
         if (!"shizuku".equals(detectMode) && !fgHint.isEmpty()) {
@@ -1254,7 +1287,8 @@ public class FiService extends IFiService.Stub {
             fg = m.find() ? m.group(1) : "";
         }
         if (!fg.isEmpty() && !fg.equals("com.kabukabu.frameinterp")
-                && !fg.equals("com.android.systemui")) lastFgPkg = fg;
+                && !fg.equals("com.android.systemui")
+                && !homePkgs().contains(fg)) lastFgPkg = fg;
         return fg;
     }
 
