@@ -31,6 +31,9 @@ class AppSwitchService : AccessibilityService() {
         // screen would otherwise make the launcher the test-apply target.
         if (pkg != packageName && pkg != "com.android.systemui" && pkg !in homePackages())
             lastExternalForeground = pkg
+        // In Shizuku detection mode the hint must not reach FiService
+        // (dumpsys polling only); the vars above still feed test-apply.
+        if (Config.prefs(this).getString("detectMode", "shizuku") == "shizuku") return
         val s = WatchService.service ?: return
         Thread { try { s.setForeground(pkg) } catch (_: Exception) {} }.start()
     }

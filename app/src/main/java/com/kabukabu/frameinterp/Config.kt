@@ -198,6 +198,7 @@ object Config {
             .put("panelHz", panelHz(c))
             .put("picassoCheck", p.getBoolean("picassoCheck", true))
             .put("rtForce", p.getBoolean("rtForce", false))
+            .put("detectMode", p.getString("detectMode", "shizuku"))
             .toString()
     }
 

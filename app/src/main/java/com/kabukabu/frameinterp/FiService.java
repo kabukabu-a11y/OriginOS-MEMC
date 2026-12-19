@@ -64,6 +64,13 @@ public class FiService extends IFiService.Stub {
     private volatile int manualHz = 0;
     private volatile boolean measure = false;
     private volatile String fgHint = "";
+    // Foreground detection mode: "shizuku" (dumpsys polling, default
+    // and recommended: enabling accessibility breaks some apps such
+    // as PayPay), "accessibility" (instant hint from the app), or
+    // "auto" (hint when available, dumpsys otherwise).
+    private volatile String detectMode = "shizuku";
+    private volatile String fgSource = ""; // last source used
+    private volatile String lastFgPkg = ""; // last non-self foreground seen
     private volatile long fgHintAt = 0;
     private volatile int lastFps = -1, lastFpsOut = -1, cpuTemp = -1, gpuTemp = -1;
     private volatile long autoSince = 0;
@@ -198,6 +205,7 @@ public class FiService extends IFiService.Stub {
             hzLock = newHzLock;
             srOn = newSr;
             rtForce = newRt;
+            detectMode = o.optString("detectMode", "shizuku");
             hotLimit = o.optInt("hot", 450);
             hotSource = o.optString("hotSource", "battery");
             manualHz = o.optInt("manualHz", 0);
@@ -452,6 +460,8 @@ public class FiService extends IFiService.Stub {
             o.put("maybeIneffective", maybeIneffective);
             o.put("hzAvoided", hzAvoidedPkg);
             o.put("hzAvoidedAt", hzAvoidedAt);
+            o.put("detectMode", detectMode); o.put("fgSource", fgSource);
+            o.put("lastFg", lastFgPkg);
             o.put("rtForce", rtForce); o.put("rtApplied", rtApplied);
             o.put("xpqValue", get("global", "xpq_value_from_gamecube"));
             o.put("officialLoaded", officialLoaded);
@@ -1225,13 +1235,31 @@ public class FiService extends IFiService.Stub {
 
     // ---- foreground ----
     private String foregroundPkg() {
-        // Accessibility hint from the app is instant and cheap; dumpsys only as fallback.
-        if (!fgHint.isEmpty()) return fgHint; // cleared by the app when accessibility is off
-        String out = exec("sh", "-c",
-                "dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'");
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("([a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z0-9_]+)+)/").matcher(out);
-        return m.find() ? m.group(1) : "";
+        String fg;
+        if (!"shizuku".equals(detectMode) && !fgHint.isEmpty()) {
+            // Accessibility hint from the app is instant and cheap.
+            fgSource = "accessibility";
+            fg = fgHint;
+        } else if ("accessibility".equals(detectMode)) {
+            // Accessibility-only: no hint means unknown, never dumpsys.
+            fgSource = "accessibility";
+            fg = "";
+        } else {
+            // Shizuku (default) / auto fallback: dumpsys via shell.
+            fgSource = "dumpsys";
+            String out = exec("sh", "-c",
+                    "dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'");
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("([a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z0-9_]+)+)/").matcher(out);
+            fg = m.find() ? m.group(1) : "";
+        }
+        if (!fg.isEmpty() && !fg.equals("com.kabukabu.frameinterp")
+                && !fg.equals("com.android.systemui")) lastFgPkg = fg;
+        return fg;
+    }
+
+    private boolean hintActive() {
+        return !"shizuku".equals(detectMode) && !fgHint.isEmpty();
     }
 
     private int pidof(String name) {
@@ -1356,7 +1384,7 @@ public class FiService extends IFiService.Stub {
             if (pick == null) {
                 if (manualHz > 0) voteHz(manualHz); else Rms.release();
                 if (!measure) setTimestats(false);
-                return fgHint.isEmpty() ? 3000 : 1000;
+                return hintActive() ? 1000 : 3000;
             }
             cur = pick; pkg = pick.pkg; hz = pick.hz; pid = pickPid;
             if (batteryBlocked()) {
@@ -1411,7 +1439,7 @@ public class FiService extends IFiService.Stub {
         // and otherwise every second while a hint is available (cheap).
         // Without the hint each check execs dumpsys + settings get, so fall
         // back to every 5s instead of paying that every second.
-        boolean hasHint = !fgHint.isEmpty();
+        boolean hasHint = hintActive();
         long fgNow = System.currentTimeMillis();
         boolean fgDue = (hasHint && !fgHint.equals(lastFgHintSeen))
                 || fgNow - lastFgCheckAt >= (hasHint ? 1000 : 5000);

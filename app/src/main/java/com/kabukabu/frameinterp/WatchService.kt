@@ -61,6 +61,9 @@ class WatchService : Service() {
                 .daemon(false).processNameSuffix("fi").debuggable(false).version(6)
 
         fun rootMode(c: Context): Boolean = Config.prefs(c).getBoolean("rootMode", false)
+        /** Last non-self foreground package the service saw (dumpsys
+         *  polling in Shizuku detection mode); test-apply target. */
+        @Volatile var lastSeenFg = ""
 
         /** Test-apply interpolation to the app currently in front, even if
          *  it is not in the list. Toggles off when already testing it. */
@@ -70,8 +73,11 @@ class WatchService : Service() {
             // back to the last external app seen. Toggling off must work
             // from our UI too, so check the active test entry first.
             val active = p.getString("tempPkg", "") ?: ""
-            val seen = if (AppSwitchService.foreground != c.packageName)
+            val seen0 = if (AppSwitchService.foreground != c.packageName)
                 AppSwitchService.foreground else AppSwitchService.lastExternalForeground
+            // In Shizuku detection mode there is no accessibility memory;
+            // use the last foreground package the service saw via dumpsys.
+            val seen = if (seen0.isEmpty() || seen0 == c.packageName) lastSeenFg else seen0
             // No external app seen yet: still allow toggling an active test off.
             val fg = if (seen.isEmpty() || seen == c.packageName) active else seen
             if (fg.isEmpty() || fg == c.packageName) {
@@ -456,7 +462,8 @@ class WatchService : Service() {
         Thread {
             try {
                 if (measure != lastMeasure) { s.setMeasure(measure); lastMeasure = measure }
-                if (AppSwitchService.instance == null) {
+                if (AppSwitchService.instance == null ||
+                        p.getString("detectMode", "shizuku") == "shizuku") {
                     if (!lastFgHintClear) { s.setForeground(""); lastFgHintClear = true }
                 } else {
                     lastFgHintClear = false
@@ -471,6 +478,7 @@ class WatchService : Service() {
     private fun onStatus(o: JSONObject) {
         status = o
         val p = Config.prefs(this)
+        val lf = o.optString("lastFg"); if (lf.isNotEmpty()) lastSeenFg = lf
         val pid = o.optInt("pid")
         val src = o.optInt("src"); val dst = o.optInt("dst")
         val modeKey = "$pid|$src|$dst"

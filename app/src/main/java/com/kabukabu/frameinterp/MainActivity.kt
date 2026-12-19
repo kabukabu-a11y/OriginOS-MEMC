@@ -876,6 +876,26 @@ class MainActivity : Activity() {
                 "Allowing auto-start helps it come back after a reboot or task kill"), 14f, sub = true))
             addView(buildChecklist())
             addView(tonalButton(tr("バックグラウンド自動動作をオン（Shizuku）", "Allow background run (Shizuku)")) { enableBackground() })
+            val detectBtn = outlinedButton("") {}
+            fun detectLabel() {
+                detectBtn.text = tr("前面アプリ検出方式: ", "Foreground detection: ") +
+                    detectModeLabel(prefs.getString("detectMode", "shizuku") ?: "shizuku")
+            }
+            detectLabel()
+            detectBtn.setOnClickListener {
+                val modes = listOf("shizuku", "accessibility", "auto")
+                rowDialog(tr("前面アプリ検出方式", "Foreground detection method"),
+                    modes.map { detectModeLabel(it) to
+                        if (it == (prefs.getString("detectMode", "shizuku") ?: "shizuku")) "✓" else "" }) { i ->
+                    prefs.edit().putString("detectMode", modes[i]).apply()
+                    detectLabel()
+                    WatchService.push(this@MainActivity)
+                }
+            }
+            addView(detectBtn)
+            addView(labelText(tr(
+                "ユーザー補助を有効にするとPayPayなど一部アプリが動かなくなることがあるため、Shizuku検出（推奨）が既定。Shizuku検出はdumpsysポーリングで少し遅れる。ユーザー補助は即時だが、対象アプリ側で問題が出たらShizukuへ切り替えてね。",
+                "Enabling accessibility can break some apps such as PayPay, so Shizuku detection (recommended) is the default. Shizuku detection polls dumpsys and reacts a little slower. Accessibility is instant, but switch to Shizuku if an app misbehaves."), 13f, sub = true))
             addView(tonalButton(tr("前面アプリ検出をオン（ユーザー補助・Shizuku）", "Turn on app detection (accessibility, Shizuku)")) { enableAccessibility() })
         })
         page.addView(card().apply {
@@ -1084,9 +1104,13 @@ class MainActivity : Activity() {
             .append("\n")
         val ka = prefs.getString("keepAliveResult", "") ?: ""
         if (ka.isNotEmpty()) sb.append(ka).append("\n")
-        sb.append(tr("前面アプリ検出: ", "App detection: "))
-            .append(if (AppSwitchService.instance != null) tr("ユーザー補助", "accessibility") else "dumpsys").append("\n")
         val o = WatchService.status
+        sb.append(tr("前面アプリ検出: ", "App detection: "))
+            .append(detectModeLabel(prefs.getString("detectMode", "shizuku") ?: "shizuku"))
+            .append(" / ").append(o?.optString("fgSource")?.ifEmpty { "-" } ?: "-")
+            .append(" / ").append(tr("ユーザー補助", "accessibility")).append(": ")
+            .append(if (AppSwitchService.instance != null) tr("オン", "on") else tr("オフ", "off"))
+            .append("\n")
         if (o == null) {
             sb.append(tr("補間サービス: 未接続", "Interpolation service: not connected"))
             return sb.toString()
@@ -1753,6 +1777,9 @@ class MainActivity : Activity() {
                     })
                     body.addView(tonalButton(tr("バックグラウンド自動動作をオン（Shizuku）", "Allow background run (Shizuku)")) { enableBackground() })
                     body.addView(tonalButton(tr("前面アプリ検出をオン（ユーザー補助・Shizuku）", "Turn on app detection (accessibility, Shizuku)")) { enableAccessibility() })
+                    body.addView(labelText(tr(
+                        "ユーザー補助を有効にするとPayPayなど一部アプリが動かなくなることがあるため、Shizuku検出（推奨）が既定。Shizuku検出はdumpsysポーリングで少し遅れる。ユーザー補助は即時だが、対象アプリ側で問題が出たらShizukuへ切り替えてね。",
+                        "Enabling accessibility can break some apps such as PayPay, so Shizuku detection (recommended) is the default. Shizuku detection polls dumpsys and reacts a little slower. Accessibility is instant, but switch to Shizuku if an app misbehaves."), 13f, sub = true))
                     body.addView(outlinedButton(tr("おすすめ設定と一覧（GitHub）", "Recommended settings list (GitHub)")) {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
                             "https://github.com/kabukabu-a11y/OriginOS-MEMC#recommended-settings")))
@@ -1849,6 +1876,12 @@ class MainActivity : Activity() {
 
     private fun <T> choose(opts: List<T>, label: (T) -> String, done: (T) -> Unit) {
         rowDialog(tr("選択", "Choose"), opts.map { label(it) to "" }) { done(opts[it]) }
+    }
+
+    private fun detectModeLabel(mode: String): String = when (mode) {
+        "accessibility" -> tr("ユーザー補助", "Accessibility")
+        "auto" -> tr("自動（ユーザー補助優先）", "Auto (accessibility first)")
+        else -> tr("Shizuku（推奨）", "Shizuku (recommended)")
     }
 
     private fun langName(code: String): String = when (code) {
