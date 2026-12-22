@@ -58,7 +58,7 @@ Legend: ✅ = confirmed working · ⭕ = expected to work because a MEMC chip is
 | vivo X300 Ultra | VS1+ Pro | ✅ Works | Confirmed working |
 | iQOO Neo12 | Q3 | ✅ Works | Confirmed working |
 | iQOO Pad Pro 8.8 | Q3 | ✅ Works | Confirmed working |
-| vivo X300 Pro | V3+ | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
+| vivo X300 Pro | V3+ (no Picasso stack) | ❌ Does not work | Device dump confirmed: Picasso stack absent, gpu_memc stack instead; interpolation does not engage |
 | iQOO 16 | Q4 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
 | iQOO 15 | Q3 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
 | iQOO 15R | Q2 | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
@@ -70,6 +70,7 @@ Legend: ✅ = confirmed working · ⭕ = expected to work because a MEMC chip is
 | vivo X200 Ultra | V3+ | ⭕ Expected to work | MEMC chip equipped; not yet tested with this app |
 | vivo X100 Pro | V3 | ⭕ Expected to work | Official game frame interpolation support; not yet tested with this app |
 | vivo X300 | — (no Picasso stack) | ❌ Does not work | Tested by the developer: values can be written and Hz lock works, but interpolation does not engage |
+| vivo X500 series | — (no Picasso stack) | ❌ Does not work | X300 series onward (except Ultra) has no Picasso stack |
 | vivo S50 Pro Mini | — (no Picasso stack) | ❌ Does not work | Tested by the developer: Picasso stack absent from the firmware |
 | vivo X200 | — | ❌ Does not work | No game frame interpolation support |
 | vivo V / T / Y series, iQOO Z series (OriginOS 7 models) | None announced | ❌ Probably does not work | No dedicated MEMC chip announced; not verified per model |
@@ -169,7 +170,7 @@ OriginOS 7に対応しているだけでは補間は効きません。補間チ�
 | vivo X300 Ultra | VS1+ Pro | ✅ いける | 動作確認済み |
 | iQOO Neo12 | Q3 | ✅ いける | 動作確認済み |
 | iQOO Pad Pro 8.8 | Q3 | ✅ いける | 動作確認済み |
-| vivo X300 Pro | V3+ | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
+| vivo X300 Pro | V3+（Picasso系スタック不在） | ❌ いけない | 端末調査ダンプで確認：Picasso系スタックがなくgpu_memc系スタックのため補間が発動しない |
 | iQOO 16 | Q4 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
 | iQOO 15 | Q3 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
 | iQOO 15R | Q2 | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
@@ -181,6 +182,7 @@ OriginOS 7に対応しているだけでは補間は効きません。補間チ�
 | vivo X200 Ultra | V3+ | ⭕ いける見込み | 補間チップ搭載。このアプリでは未確認 |
 | vivo X100 Pro | V3 | ⭕ いける見込み | 公式にゲームフレーム補間対応。このアプリでは未確認 |
 | vivo X300 | なし（Picasso系スタック不在） | ❌ いけない | 開発者が実機確認済み：値は書けてHz固定のみ効き、補間は発動しない |
+| vivo X500シリーズ | なし（Picasso系スタック不在） | ❌ いけない | X300シリーズ以降（Ultra除く）はPicasso系スタック不在 |
 | vivo S50 Pro Mini | なし（Picasso系スタック不在） | ❌ いけない | 開発者が実機確認済み：ファームウェアにPicasso系スタックがない |
 | vivo X200 | なし | ❌ いけない | ゲームフレーム補間に非対応 |
 | vivo V / T / Yシリーズ、iQOO Zシリーズ（OriginOS 7対応機種） | 発表なし | ❌ いけない見込み | 専用補間チップの発表なし。機種ごとは未確認 |
