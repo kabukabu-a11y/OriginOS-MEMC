@@ -16,10 +16,14 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --no-daemon 2>&1 | tee build.log
       - name: Build
         run: |
           set -o pipefail
-          ./gradlew assembleRelease --no-daemon 2>&1 | tee build.log
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee -a build.log
       - name: Push build log on failure
         if: failure() && github.ref == 'refs/heads/main'
         run: |

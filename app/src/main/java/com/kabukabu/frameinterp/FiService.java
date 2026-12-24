@@ -283,9 +283,9 @@ public class FiService extends IFiService.Stub {
         }
     }
 
-    private static final int[][] MODES = {{30,60},{45,90},{48,144},{55,165},{60,120},{60,180}};
+    static final int[][] MODES = {{30,60},{45,90},{48,144},{55,165},{60,120},{60,180}};
     // Notification/tile cycling must not land on 60->180 (185 mode) by accident.
-    private static final int[][] CYCLE_MODES = {{30,60},{45,90},{48,144},{55,165},{60,120}};
+    static final int[][] CYCLE_MODES = {{30,60},{45,90},{48,144},{55,165},{60,120}};
     @Override public void cycleMode() throws RemoteException {
         synchronized (lock) {
             if (pid == 0 || src <= 0) return;

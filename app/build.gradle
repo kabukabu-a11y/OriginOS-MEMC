@@ -24,4 +24,5 @@ dependencies {
     // Hiraku's liquid-glass library (same version Hiraku pins;
     // 1.0.4+ needs compileSdk 37). Runtime-gated to SDK 33+.
     implementation 'com.qmdeve.liquidglass:core:1.0.3'
+    testImplementation 'junit:junit:4.13.2'
 }
