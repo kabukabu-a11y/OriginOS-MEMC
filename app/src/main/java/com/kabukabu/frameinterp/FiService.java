@@ -73,6 +73,11 @@ public class FiService extends IFiService.Stub {
     private volatile String lastFgPkg = ""; // last non-self foreground seen
     private volatile long fgHintAt = 0;
     private volatile int lastFps = -1, lastFpsOut = -1, cpuTemp = -1, gpuTemp = -1;
+    // Raw SurfaceFlinger global present rate and weighted refresh-config
+    // rate from the same timestats dump. Diagnostics / relative checks
+    // only: MEMC inserts frames after SurfaceFlinger, so neither counts
+    // interpolated frames (see estimateOutFps).
+    private volatile int lastFpsGlobal = -1, lastRefreshHz = -1;
     private volatile long autoSince = 0;
     private volatile boolean timestatsOn = false;
     private boolean configured = false;
@@ -412,7 +417,7 @@ public class FiService extends IFiService.Stub {
         conflictCount = 0;
         hzAvoidedPkg = ""; hzAvoidedAt = 0; hzPhase = 0; hzCheckUntil = 0;
         hzBaselineOut = -1; hzDropSamples = 0;
-        lastFps = -1; lastFpsOut = -1; prevFpsOut = -1;
+        lastFps = -1; lastFpsOut = -1; lastFpsGlobal = -1; lastRefreshHz = -1; prevFpsOut = -1;
         ineffectiveSamples = 0; maybeIneffective = false;
       }
     }
@@ -436,6 +441,7 @@ public class FiService extends IFiService.Stub {
             o.put("autoPending", autoSince != 0);
             o.put("paused", paused); o.put("battery", temp);
             o.put("fps", lastFps); o.put("fpsOut", lastFpsOut);
+            o.put("fpsGlobal", lastFpsGlobal); o.put("refreshHz", lastRefreshHz);
             o.put("cpuTemp", cpuTemp); o.put("gpuTemp", gpuTemp);
             o.put("fi", get("system", "gamecube_frame_interpolation"));
             o.put("gpu", get("global", "gpu_memc_frame_rate"));
@@ -1098,7 +1104,7 @@ public class FiService extends IFiService.Stub {
     }
     private void fiOff() { ineffectiveSamples = 0; maybeIneffective = false; hzCheckUntil = 0;
         hzPhase = 0; hzBaselineOut = -1; hzDropSamples = 0;
-        lastFpsOut = -1; prevFpsOut = -1;
+        lastFpsOut = -1; lastFpsGlobal = -1; lastRefreshHz = -1; prevFpsOut = -1;
         if (fiSince > 0) { fiMillis += System.currentTimeMillis() - fiSince; fiSince = 0; }
         put("system", "gamecube_frame_interpolation", "0:-1:" + pid + ":0:0");
         put("global", "gpu_memc_frame_rate", gpuPkg() + "_0_" + pid + "_0_-1_-1_-1");
@@ -1138,11 +1144,85 @@ public class FiService extends IFiService.Stub {
         } else {
             exec("dumpsys", "SurfaceFlinger", "--timestats", "-disable");
             fpsSince = 0;
-            lastFps = -1; lastFpsOut = -1;
+            lastFps = -1; lastFpsOut = -1; lastFpsGlobal = -1; lastRefreshHz = -1;
         }
     }
 
     private long fpsSince;
+
+    /**
+     * Interpolated output FPS estimate.
+     *
+     * MEMC (Picasso / display coprocessor) inserts frames downstream of
+     * SurfaceFlinger, so no SurfaceFlinger counter -- neither the game
+     * layer nor the global present count -- ever sees the inserted
+     * frames. Frame-rate tools therefore record only the native rate,
+     * and the displayed rate is native x interpolation ratio (this is
+     * also how vivo's game sidebar derives its post-interpolation
+     * number). The old code showed the SF global present rate as the
+     * output, which is really the pre-MEMC composition rate plus
+     * unrelated layers (overlay, status bar), so it disagreed with
+     * other frame-interpolation apps.
+     *
+     * Returns -1 when not interpolating or input is unknown.
+     */
+    static int estimateOutFps(int inFps, int src, int dst, int panelHz) {
+        if (inFps <= 0 || src <= 0 || dst <= src) return -1;
+        int est = (int) Math.round(inFps * (double) dst / src);
+        int cap = panelHz > 0 ? Math.min(dst, panelHz) : dst;
+        return Math.min(est, cap);
+    }
+
+    /**
+     * Parse one timestats dump. Returns {gameLayerFrames, globalFrames,
+     * weightedRefreshHz}; -1 for anything missing.
+     *
+     * Game layer: prefer the SurfaceView layer (the rendered scene);
+     * other layers of the same package (UI, cursor) can run at the
+     * panel rate and would inflate the input rate if the max were
+     * taken blindly. Fall back to the busiest package layer.
+     *
+     * weightedRefreshHz comes from the global displayConfigStats
+     * ("120fps=900ms 60fps=100ms"): time-weighted panel refresh
+     * config during the interval. Diagnostics only -- it is the panel
+     * mode, not a unique-frame rate.
+     */
+    static int[] parseTimestats(String out, String pkg) {
+        int global = -1, best = -1, surfaceView = -1, refresh = -1;
+        String layer = null;
+        boolean configNext = false;
+        for (String l : out.split("\n")) {
+            String t = l.trim();
+            if (configNext) {
+                configNext = false;
+                long weighted = 0, totalMs = 0;
+                for (String tok : t.split("\\s+")) {
+                    int eq = tok.indexOf("fps=");
+                    if (eq <= 0 || !tok.endsWith("ms")) continue;
+                    try {
+                        int fps = Integer.parseInt(tok.substring(0, eq));
+                        long ms = Long.parseLong(tok.substring(eq + 4, tok.length() - 2));
+                        weighted += (long) fps * ms; totalMs += ms;
+                    } catch (NumberFormatException ignored) {}
+                }
+                if (totalMs > 0) refresh = (int) Math.round(weighted / (double) totalMs);
+                continue;
+            }
+            if (t.startsWith("displayConfigStats")) { configNext = true; continue; }
+            if (t.startsWith("layerName = ")) { layer = t.substring(12); continue; }
+            if (!t.startsWith("totalFrames = ")) continue;
+            int n;
+            try { n = Integer.parseInt(t.substring(14).trim()); }
+            catch (NumberFormatException e) { continue; }
+            if (layer == null) { if (global < 0) global = n; continue; }
+            if (!pkg.isEmpty() && layer.contains(pkg)) {
+                best = Math.max(best, n);
+                if (layer.startsWith("SurfaceView")) surfaceView = Math.max(surfaceView, n);
+            }
+        }
+        int game = surfaceView >= 0 ? surfaceView : best;
+        return new int[]{game, global, refresh};
+    }
 
     // Measured foreground FPS via SurfaceFlinger timestats (as in SolCube).
     private int readFps() {
@@ -1153,27 +1233,26 @@ public class FiService extends IFiService.Stub {
         String out = exec("dumpsys", "SurfaceFlinger", "--timestats", "-dump");
         exec("dumpsys", "SurfaceFlinger", "--timestats", "-clear");
         fpsSince = now;
-        int global = -1, best = -1;
-        String layer = null;
-        for (String l : out.split("\n")) {
-            String t = l.trim();
-            if (t.startsWith("layerName = ")) { layer = t.substring(12); continue; }
-            if (!t.startsWith("totalFrames = ")) continue;
-            int n;
-            try { n = Integer.parseInt(t.substring(14).trim()); }
-            catch (NumberFormatException e) { continue; }
-            if (layer == null) { if (global < 0) global = n; continue; }
-            if (!pkg.isEmpty() && layer.contains(pkg)) best = Math.max(best, n);
-        }
+        int[] parsed = parseTimestats(out, pkg);
+        int best = parsed[0], global = parsed[1];
+        lastRefreshHz = parsed[2];
         int frames = best >= 0 ? best : global;
         int inFps = frames < 0 ? -1 : (int) Math.round(frames / sec);
-        // Spike rejection: a screenshot / overlay burst can inflate the
-        // global count for one interval; discard implausible jumps.
+        // Raw SF global present rate: kept for the relative checks
+        // below (ineffectiveness / Hz-lock drop) and diagnostics, but
+        // no longer shown as the interpolated output. Spike rejection:
+        // a screenshot / overlay burst can inflate the global count
+        // for one interval; discard implausible jumps.
         int cap = Math.max(dst, panelHz);
         int outFps = global < 0 ? -1 : (int) Math.round(global / sec);
         if (cap > 0 && outFps > cap + 25) outFps = prevFpsOut;
         lastFps = inFps;
-        lastFpsOut = outFps;
+        lastFpsGlobal = outFps;
+        // Displayed output: input x ratio estimate (see estimateOutFps).
+        // Only while actually interpolating this game; otherwise -1 so
+        // the UI falls back to the plain input rate.
+        lastFpsOut = (pid != 0 && best >= 0)
+                ? estimateOutFps(inFps, src, dst, panelHz) : -1;
         if (outFps > 0) prevFpsOut = outFps;
         // B7: output staying at input level while interpolating. Only
         // judge when the game's own layer was found: with the global
@@ -1355,6 +1434,10 @@ public class FiService extends IFiService.Stub {
                     // destroy() released everything.
                     if (stop) break;
                     delay = step(n); n++;
+                    // FPS overlay up: never sleep past the 1s foreground
+                    // cadence, even in paused branches that return 3-5s,
+                    // or the bar lingers after the game closes.
+                    if (measure && pid != 0 && delay > 1000) delay = 1000;
                 }
             } catch (Throwable ignored) { delay = 1000; }
             try { Thread.sleep(delay); } catch (InterruptedException e) { return; }
@@ -1379,7 +1462,7 @@ public class FiService extends IFiService.Stub {
         srOnce = -1; hzOnce = -1;
         hzPhase = 0; hzCheckUntil = 0; hzBaselineOut = -1; hzDropSamples = 0;
         hzAvoidedPkg = ""; hzAvoidedAt = 0;
-        lastFps = -1; lastFpsOut = -1; prevFpsOut = -1;
+        lastFps = -1; lastFpsOut = -1; lastFpsGlobal = -1; lastRefreshHz = -1; prevFpsOut = -1;
         ineffectiveSamples = 0; maybeIneffective = false;
         return 500;
     }
@@ -1402,7 +1485,7 @@ public class FiService extends IFiService.Stub {
             srOnce = -1; hzOnce = -1;
             hzPhase = 0; hzCheckUntil = 0; hzBaselineOut = -1; hzDropSamples = 0;
             hzAvoidedPkg = ""; hzAvoidedAt = 0;
-            lastFps = -1; lastFpsOut = -1; prevFpsOut = -1;
+            lastFps = -1; lastFpsOut = -1; lastFpsGlobal = -1; lastRefreshHz = -1; prevFpsOut = -1;
             ineffectiveSamples = 0; maybeIneffective = false;
             if (skipPid != 0 && !new File("/proc/" + skipPid).isDirectory()) skipPid = 0;
             if (screenOff) return 3000;
@@ -1472,11 +1555,13 @@ public class FiService extends IFiService.Stub {
         // Foreground check: immediately when the accessibility hint changes
         // and otherwise every second while a hint is available (cheap).
         // Without the hint each check execs dumpsys + settings get, so fall
-        // back to every 5s instead of paying that every second.
+        // back to every 5s instead of paying that every second -- except
+        // while measuring (FPS overlay up), where the bar must disappear
+        // as soon as the game closes, so pay the 1s cadence then.
         boolean hasHint = hintActive();
         long fgNow = System.currentTimeMillis();
         boolean fgDue = (hasHint && !fgHint.equals(lastFgHintSeen))
-                || fgNow - lastFgCheckAt >= (hasHint ? 1000 : 5000);
+                || fgNow - lastFgCheckAt >= (hasHint || measure ? 1000 : 5000);
         if (fgDue) {
             lastFgHintSeen = fgHint;
             lastFgCheckAt = fgNow;

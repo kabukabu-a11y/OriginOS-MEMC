@@ -125,4 +125,74 @@ public class FiServiceModeTest {
         assertNull(FiService.lowerMode(0, 60));
         assertNull(FiService.lowerMode(60, 60));
     }
+
+    @Test
+    public void estimateOutFpsScalesInputByRatio() {
+        // MEMC inserts after SurfaceFlinger: output = native x ratio.
+        assertEquals(120, FiService.estimateOutFps(60, 60, 120, 0));
+        assertEquals(104, FiService.estimateOutFps(52, 60, 120, 0));
+        assertEquals(90, FiService.estimateOutFps(45, 45, 90, 0));
+        assertEquals(144, FiService.estimateOutFps(48, 48, 144, 0));
+        assertEquals(132, FiService.estimateOutFps(44, 48, 144, 0));
+        assertEquals(165, FiService.estimateOutFps(55, 55, 165, 0));
+    }
+
+    @Test
+    public void estimateOutFpsCapsAtDstAndPanel() {
+        // Input above the mode's src must not exceed the target.
+        assertEquals(120, FiService.estimateOutFps(90, 60, 120, 0));
+        // Panel cap wins over dst.
+        assertEquals(120, FiService.estimateOutFps(55, 55, 165, 120));
+        assertEquals(144, FiService.estimateOutFps(60, 60, 180, 144));
+    }
+
+    @Test
+    public void estimateOutFpsRejectsNonInterpolating() {
+        assertEquals(-1, FiService.estimateOutFps(60, 0, 0, 0));
+        assertEquals(-1, FiService.estimateOutFps(60, 60, 60, 0));
+        assertEquals(-1, FiService.estimateOutFps(-1, 60, 120, 0));
+        assertEquals(-1, FiService.estimateOutFps(0, 60, 120, 0));
+    }
+
+    @Test
+    public void parseTimestatsPrefersSurfaceViewAndReadsGlobalAndRefresh() {
+        String dump = "SurfaceFlinger TimeStats:\n"
+                + "statsStart = 1000\n"
+                + "statsEnd = 2000\n"
+                + "totalFrames = 121\n"
+                + "missedFrames = 0\n"
+                + "displayConfigStats is as below:\n"
+                + "120fps=900ms 60fps=100ms \n"
+                + "presentToPresent histogram is as below:\n"
+                + "8ms=100 16ms=20 \n"
+                + "\nlayerName = com.example.game/com.example.game.MainActivity#0\n"
+                + "packageName = com.example.game\n"
+                + "totalFrames = 118\n"
+                + "averageFPS = 118.0\n"
+                + "\nlayerName = SurfaceView[com.example.game/com.example.game.MainActivity]@0(BLAST)#1\n"
+                + "packageName = com.example.game\n"
+                + "totalFrames = 60\n"
+                + "averageFPS = 60.0\n"
+                + "\nlayerName = StatusBar#0\n"
+                + "packageName = com.android.systemui\n"
+                + "totalFrames = 30\n";
+        int[] r = FiService.parseTimestats(dump, "com.example.game");
+        assertEquals(60, r[0]);   // SurfaceView scene, not the 118 UI layer
+        assertEquals(121, r[1]);  // global present count
+        assertEquals(114, r[2]);  // (120*900 + 60*100) / 1000
+    }
+
+    @Test
+    public void parseTimestatsFallsBackToBusiestPackageLayer() {
+        String dump = "SurfaceFlinger TimeStats:\n"
+                + "totalFrames = 90\n"
+                + "\nlayerName = com.example.game/com.example.game.MainActivity#0\n"
+                + "totalFrames = 45\n"
+                + "\nlayerName = com.other.app/com.other.app.Main#0\n"
+                + "totalFrames = 80\n";
+        int[] r = FiService.parseTimestats(dump, "com.example.game");
+        assertEquals(45, r[0]);
+        assertEquals(90, r[1]);
+        assertEquals(-1, r[2]);
+    }
 }

@@ -105,6 +105,14 @@ Applied from the setup screen (or the Settings tab) with Shizuku permission:
 
 - The frame interpolation mechanism and the FPS/temperature reading code are based on [SolCube](https://github.com/HerrKaizer/SolCube) by HerrKaizer.
 - Refresh-rate lock based on [vivo-HighRefresh-NoRoot](https://github.com/AndroPlus-org/vivo-HighRefresh-NoRoot) (MIT License).
+- Background / task-kill tweaks in the Settings tab (cached-process limit, app standby, kill all background apps, force Doze idle) use command specs from [cameleonnbss/originos-toolkit](https://github.com/cameleonnbss/originos-toolkit) (MIT License, Copyright (c) 2026 cameleonnbss), re-implemented here.
+
+### More by the author
+
+- [Hiraku](https://github.com/kabukabu-a11y/hiraku)
+- [SecondScreen-Next](https://github.com/kabukabu-a11y/SecondScreen-Next)
+- [ColorKeys](https://github.com/kabukabu-a11y/ColorKeys)
+- [Force TV Patches](https://github.com/kabukabu-a11y/force-tv-patches)
 
 ## License
 
@@ -217,6 +225,14 @@ OriginOS 7に対応しているだけでは補間は効きません。補間チ�
 
 - フレーム補間の仕組みとFPS/温度読み取りのコードは、HerrKaizer氏の [SolCube](https://github.com/HerrKaizer/SolCube) 由来です。
 - リフレッシュレート固定は [vivo-HighRefresh-NoRoot](https://github.com/AndroPlus-org/vivo-HighRefresh-NoRoot)（MIT License）がベースです。
+- 設定タブの「バックグラウンド／タスクキル」（キャッシュプロセス上限・アプリスタンバイ・バックグラウンド全終了・Doze強制アイドル）は、[cameleonnbss/originos-toolkit](https://github.com/cameleonnbss/originos-toolkit)（MIT License, Copyright (c) 2026 cameleonnbss）のコマンド仕様を再実装したものです。
+
+### 作者の他のアプリ
+
+- [Hiraku](https://github.com/kabukabu-a11y/hiraku)
+- [SecondScreen-Next](https://github.com/kabukabu-a11y/SecondScreen-Next)
+- [ColorKeys](https://github.com/kabukabu-a11y/ColorKeys)
+- [Force TV Patches](https://github.com/kabukabu-a11y/force-tv-patches)
 
 ## ライセンス
 

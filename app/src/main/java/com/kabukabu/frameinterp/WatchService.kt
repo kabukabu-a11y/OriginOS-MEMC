@@ -50,6 +50,16 @@ class WatchService : Service() {
         const val ACTION_PROFILE = "switch_profile"
         const val ACTION_TEST_FG = "test_foreground"
         @Volatile var overlayAdjust = false
+        @Volatile var instance: WatchService? = null
+
+        /** Accessibility saw a real activity come to the front. This is
+         *  only for hiding the FPS overlay the moment the game leaves
+         *  the foreground; it does not feed FiService, so Shizuku
+         *  detection mode keeps its dumpsys-only semantics. */
+        fun onForegroundChanged(pkg: String) {
+            val s = instance ?: return
+            s.handler.post { s.handleForeground(pkg) }
+        }
 
         @Volatile var service: IFiService? = null
         @Volatile var running = false
@@ -175,6 +185,13 @@ class WatchService : Service() {
     private var lastHotGuardPid = 0
     private var messageHoldUntil = 0L
     private var lastOverlayLand: Boolean? = null
+    /** Game package the overlay is currently tied to (pid != 0). */
+    private var overlayGamePkg = ""
+    /** Game we just hid the overlay for because another app came to the
+     *  front. FiService may still report pid != 0 for a second or two
+     *  (dumpsys cadence), and that stale status must not re-show the
+     *  bar over the launcher. Cleared when the game returns or ends. */
+    private var overlaySuppressedPkg = ""
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -264,7 +281,17 @@ class WatchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         Config.applyLang(this)
+        // The FPS bar is a game overlay: default to selected apps only
+        // so it disappears when the game closes. One-time migration for
+        // installs that stored the old default; the toggle in Display
+        // settings can still turn it back off.
+        val p0 = Config.prefs(this)
+        if (!p0.getBoolean("overlayOnlySelectedV2", false)) {
+            p0.edit().putBoolean("overlayOnlySelected", true)
+                .putBoolean("overlayOnlySelectedV2", true).apply()
+        }
         try { Shizuku.addBinderReceivedListener(binderListener) } catch (_: Throwable) {}
         try { Shizuku.addBinderDeadListener(binderDeadListener) } catch (_: Throwable) {}
         try {
@@ -332,6 +359,7 @@ class WatchService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         handler.removeCallbacksAndMessages(null)
         try { Shizuku.removeBinderReceivedListener(binderListener) } catch (_: Throwable) {}
         try { Shizuku.removeBinderDeadListener(binderDeadListener) } catch (_: Throwable) {}
@@ -406,6 +434,7 @@ class WatchService : Service() {
             .putBoolean("desiredRunning", false).putBoolean("manualStop", true).apply()
         message = tr("停止中", "Stopped")
         overlayAdjust = false
+        overlayGamePkg = ""; overlaySuppressedPkg = ""
         removeOverlay()
         updateTile(); FiWidget.refresh(this@WatchService)
         // destroy() must finish (fiOff/restoreSnapshot/forceRelease) before
@@ -441,15 +470,47 @@ class WatchService : Service() {
         message = tr("全部解除した", "Everything reset")
     }
 
+    /** A real activity came to the front (accessibility). If it is not
+     *  the game the overlay belongs to, hide the bar right now instead
+     *  of waiting for the next status poll / FiService dumpsys check. */
+    private fun handleForeground(pkg: String) {
+        if (overlayAdjust || pkg.isEmpty() || pkg == "com.android.systemui") return
+        if (pkg == overlayGamePkg) {
+            // Game is back: lift suppression and refresh status at once
+            // so the bar reappears without waiting for the poll cadence.
+            if (overlaySuppressedPkg.isNotEmpty()) {
+                overlaySuppressedPkg = ""
+                handler.removeCallbacks(poll)
+                handler.post(poll)
+            }
+            return
+        }
+        if (overlayView == null || overlayGamePkg.isEmpty()) return
+        if (!Config.prefs(this).getBoolean("overlayOnlySelected", true)) return
+        overlaySuppressedPkg = overlayGamePkg
+        removeOverlay()
+        pillHide.run()
+        // Sync with FiService promptly (it also releases interpolation).
+        handler.removeCallbacks(poll)
+        handler.post(poll)
+    }
+
     // ---- polling ----
     private val poll = object : Runnable {
         override fun run() {
             tick()
-            handler.postDelayed(this, 2000)
+            // While the bar is up, poll twice as often so a game exit
+            // detected only via dumpsys (no accessibility) still clears
+            // it within about a second of FiService noticing.
+            handler.postDelayed(this, if (overlayView != null) 1000 else 2000)
         }
     }
 
     private fun tick() {
+        // Accessibility foreground is already known here: if the game is
+        // no longer in front, drop the bar before the status round-trip.
+        if (AppSwitchService.instance != null)
+            handleForeground(AppSwitchService.foreground)
         val p = Config.prefs(this)
         if (service == null && !running && p.getBoolean("desiredRunning", false) &&
             !p.getBoolean("manualStop", false) && (rootMode(this) || shizukuReady())) start()
@@ -481,6 +542,8 @@ class WatchService : Service() {
         val p = Config.prefs(this)
         val lf = o.optString("lastFg"); if (lf.isNotEmpty()) lastSeenFg = lf
         val pid = o.optInt("pid")
+        overlayGamePkg = if (pid != 0) o.optString("game") else ""
+        if (pid == 0) overlaySuppressedPkg = ""
         val src = o.optInt("src"); val dst = o.optInt("dst")
         val modeKey = "$pid|$src|$dst"
         if (pid != 0 && src > 0 && modeKey != lastNotifiedMode) {
@@ -695,7 +758,12 @@ class WatchService : Service() {
         // Adjust mode shows the overlay even outside selected apps,
         // otherwise there is nothing to drag.
         val want = o != null && p.getBoolean("overlay", false) && Settings.canDrawOverlays(this) &&
-                (overlayAdjust || !p.getBoolean("overlayOnlySelected", false) || o.optInt("pid") != 0)
+                (overlayAdjust || !p.getBoolean("overlayOnlySelected", true) || o.optInt("pid") != 0) &&
+                // Just hid it because another app came to the front; a
+                // stale pid != 0 status must not bring it back.
+                (overlayAdjust || overlaySuppressedPkg.isEmpty() ||
+                        o.optString("game") != overlaySuppressedPkg ||
+                        AppSwitchService.foreground == overlaySuppressedPkg)
         if (!want) { removeOverlay(); return }
         val wm = getSystemService(WindowManager::class.java)
         val text = overlayText(o!!)

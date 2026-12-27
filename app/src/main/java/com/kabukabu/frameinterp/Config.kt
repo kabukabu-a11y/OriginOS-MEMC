@@ -55,6 +55,40 @@ object Config {
         "cmd appops get $pkg RUN_ANY_IN_BACKGROUND; " +
         "am get-standby-bucket $pkg; echo done"
 
+    // Background / task-kill tweaks (Settings tab). Command specs are
+    // re-implemented from cameleonnbss/originos-toolkit
+    // (MIT License, Copyright (c) 2026 cameleonnbss); no code copied.
+    // Run through the existing Shizuku/root shell (IFiService.shell);
+    // nothing here runs while that service is disconnected.
+    const val BG_MAX_CACHED_ON =
+        "device_config put activity_manager max_cached_processes 64"
+    const val BG_MAX_CACHED_OFF =
+        "device_config delete activity_manager max_cached_processes"
+    const val BG_APP_STANDBY_ON = "settings put global app_standby_enabled 1"
+    const val BG_APP_STANDBY_OFF = "settings put global app_standby_enabled 0"
+    const val BG_KILL_ALL = "am kill-all"
+    const val BG_FORCE_IDLE = "dumpsys deviceidle force-idle"
+
+    /** Read-back for the two toggles, key=value per line so the UI can
+     *  show the live values and verify an apply/revert actually stuck
+     *  (the shell helper returns stdout only, errors are silent). */
+    fun bgReadCmd(): String =
+        "echo max_cached=\$(device_config get activity_manager max_cached_processes); " +
+        "echo app_standby=\$(settings get global app_standby_enabled)"
+
+    /** Value for [key] in bgReadCmd output, or null when the line is
+     *  missing (shell failed). "null"/"" mean unset on the device. */
+    fun parseBgValue(out: String, key: String): String? {
+        for (line in out.lineSequence()) {
+            val t = line.trim()
+            if (t.startsWith("$key=")) return t.substring(key.length + 1).trim()
+        }
+        return null
+    }
+
+    fun bgMaxCachedOn(raw: String?): Boolean = raw?.trim() == "64"
+    fun bgAppStandbyOn(raw: String?): Boolean = raw?.trim() == "1"
+
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("fi", Context.MODE_PRIVATE)
 
     /** Global package name -> CN package name, for games whose CN name

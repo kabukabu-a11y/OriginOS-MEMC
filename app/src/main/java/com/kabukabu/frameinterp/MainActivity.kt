@@ -875,7 +875,7 @@ class MainActivity : Activity() {
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 }
             })
-            addView(switchRow("overlayOnlySelected", false, tr("オーバーレイ: 選択したアプリでのみ表示", "Overlay: only in selected apps")))
+            addView(switchRow("overlayOnlySelected", true, tr("オーバーレイ: 選択したアプリでのみ表示", "Overlay: only in selected apps")))
             addView(switchRow("island", true, tr("ピル表示（補間の開始時に一瞬表示）", "Pill when interpolation starts"), push = false))
         })
         page.addView(card().apply {
@@ -1107,6 +1107,7 @@ class MainActivity : Activity() {
                 "Enabling accessibility can break some apps such as PayPay, so Shizuku detection (recommended) is the default. Shizuku detection polls dumpsys and reacts a little slower. Accessibility is instant, but switch to Shizuku if an app misbehaves."), 13f, sub = true))
             addView(tonalButton(tr("前面アプリ検出をオン（ユーザー補助・Shizuku）", "Turn on app detection (accessibility, Shizuku)")) { enableAccessibility() })
         })
+        page.addView(buildBgCard())
         page.addView(card().apply {
             addView(sectionHeader(tr("表示言語", "Display language")))
             val langBtn = outlinedButton("") {}
@@ -1153,7 +1154,215 @@ class MainActivity : Activity() {
             addView(outlinedButton("SolCube (GitHub)") {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/HerrKaizer/SolCube")))
             })
+            addView(labelText(tr(
+                "バックグラウンド／タスクキルのコマンド仕様は cameleonnbss/originos-toolkit（MIT License, Copyright (c) 2026 cameleonnbss）由来です。",
+                "Background / task-kill command specs are based on cameleonnbss/originos-toolkit (MIT License, Copyright (c) 2026 cameleonnbss)."), 13f, sub = true))
+            addView(outlinedButton("originos-toolkit (GitHub)") {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/cameleonnbss/originos-toolkit")))
+            })
+            addView(labelText(tr("作者の他のアプリ", "More by the author"), 13f, sub = true))
+            addView(rowBtns(
+                outlinedButton("Hiraku") {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kabukabu-a11y/hiraku"))) },
+                outlinedButton("SecondScreen-Next") {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kabukabu-a11y/SecondScreen-Next"))) }
+            ))
+            addView(rowBtns(
+                outlinedButton("ColorKeys") {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kabukabu-a11y/ColorKeys"))) },
+                outlinedButton("Force TV Patches") {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kabukabu-a11y/force-tv-patches"))) }
+            ))
         })
+    }
+
+    /** Background / task-kill tweaks (command specs from
+     *  cameleonnbss/originos-toolkit, MIT; see Config). Toggles apply /
+     *  revert through the existing Shizuku/root shell and read the live
+     *  value back; one-shot actions ask first. While the shell service
+     *  is disconnected nothing runs and the card says so. */
+    private fun buildBgCard(): LinearLayout {
+        val c = card()
+        c.addView(sectionHeader(tr("バックグラウンド／タスクキル", "Background / task kill")))
+        c.addView(labelText(tr(
+            "OriginOSのメモリキラー対策などの調整。Shizuku（またはroot）接続中だけ実行でき、未接続時は実行しない。",
+            "Tweaks against OriginOS's aggressive background killing. They run only while Shizuku (or root) is connected; nothing runs while disconnected."), 13f, sub = true))
+        val connLabel = labelText("", 13f, sub = true)
+        c.addView(connLabel)
+
+        var suppress = false
+        var readDone = false
+        var reading = false
+        // (switch, valueLabel, prefKey, readKey, isOn) per toggle, for read-back sync.
+        data class BgToggle(val sw: Switch, val value: TextView, val prefKey: String,
+                            val readKey: String, val isOn: (String?) -> Boolean,
+                            val valueText: (String?) -> String)
+        val toggles = mutableListOf<BgToggle>()
+
+        fun valueLine(raw: String?): String = tr("現在値: ", "Current: ") + when {
+            raw == null -> tr("未確認", "unknown")
+            raw.isEmpty() || raw == "null" -> tr("未設定（既定）", "unset (default)")
+            else -> raw
+        }
+        fun connText() {
+            connLabel.text = if (WatchService.service != null)
+                tr("Shizuku接続中。現在値を表示中。", "Shizuku connected. Showing live values.")
+            else tr("Shizuku未接続（先に開始して接続してね）。未接続時は実行しない。",
+                "Shizuku not connected (start first to connect). Nothing runs while disconnected.")
+        }
+        fun syncFrom(out: String) {
+            for (t in toggles) {
+                val raw = Config.parseBgValue(out, t.readKey)
+                t.value.text = valueLine(raw)
+                suppress = true
+                t.sw.isChecked = t.isOn(raw)
+                suppress = false
+                prefs.edit().putBoolean(t.prefKey, t.sw.isChecked).apply()
+            }
+        }
+        fun readNow() {
+            val s = WatchService.service ?: run { connText(); return }
+            if (reading) return
+            reading = true
+            Thread {
+                val out = try { s.shell(Config.bgReadCmd()) } catch (_: Exception) { "" }
+                handler.post {
+                    reading = false
+                    if (out.isNotBlank()) { readDone = true; syncFrom(out) }
+                    connText()
+                }
+            }.start()
+        }
+
+        fun addToggle(label: String, desc: String, prefKey: String, readKey: String,
+                      onCmd: String, offCmd: String, isOn: (String?) -> Boolean) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            row.addView(TextView(this).apply {
+                text = label; textSize = 15f; setTextColor(pal.text)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val sw = Switch(this).apply {
+                thumbTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(pal.onPrimary, pal.card))
+                trackTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(accent, alpha(pal.outline, 160)))
+                isChecked = prefs.getBoolean(prefKey, false)
+            }
+            row.addView(sw)
+            c.addView(row)
+            c.addView(labelText(desc, 13f, sub = true))
+            val value = labelText(valueLine(null), 13f, sub = true)
+            c.addView(value)
+            val t = BgToggle(sw, value, prefKey, readKey, isOn) { valueLine(it) }
+            toggles.add(t)
+            sw.setOnCheckedChangeListener { _, v ->
+                if (suppress) return@setOnCheckedChangeListener
+                val s = WatchService.service
+                if (s == null) {
+                    suppress = true; sw.isChecked = !v; suppress = false
+                    connText()
+                    toast(tr("Shizuku未接続のため実行しない。先に開始して接続してね",
+                        "Shizuku is not connected, so nothing was run. Start first to connect"))
+                    return@setOnCheckedChangeListener
+                }
+                sw.isEnabled = false
+                Thread {
+                    val out = try {
+                        s.shell((if (v) onCmd else offCmd) + "; " + Config.bgReadCmd())
+                    } catch (_: Exception) { "" }
+                    handler.post {
+                        sw.isEnabled = true
+                        val raw = Config.parseBgValue(out, readKey)
+                        if (raw == null) {
+                            suppress = true; sw.isChecked = !v; suppress = false
+                            toast(tr("実行できなかった（Shizuku接続を確認してね）",
+                                "Could not run it (check the Shizuku connection)"))
+                        } else {
+                            readDone = true
+                            syncFrom(out)
+                            if (t.isOn(raw) == v)
+                                toast(if (v) tr("適用した", "Applied")
+                                      else tr("元に戻した", "Reverted"))
+                            else
+                                toast(tr("反映されなかった。現在値を確認してね",
+                                    "It did not take effect. Check the current value"))
+                        }
+                        connText()
+                    }
+                }.start()
+            }
+        }
+
+        addToggle(
+            tr("キャッシュプロセス上限を64に（メモリキラー対策）",
+                "Raise cached-process limit to 64 (anti task-kill)"),
+            tr("max_cached_processesを64にする。OriginOSがバックグラウンドのアプリを落としにくくなる。反映には再起動が必要。OFFで設定を削除して既定に戻す。",
+                "Sets max_cached_processes to 64 so OriginOS kills background apps less aggressively. Needs a reboot to take effect. Turning it off deletes the setting, back to default."),
+            "bgMaxCached", "max_cached",
+            Config.BG_MAX_CACHED_ON, Config.BG_MAX_CACHED_OFF) { Config.bgMaxCachedOn(it) }
+        addToggle(
+            tr("アプリスタンバイを有効化", "Enable app standby"),
+            tr("app_standby_enabledを1にする。使っていないアプリをスタンバイに回して電池を節約する。OFFで0に戻す。",
+                "Sets app_standby_enabled to 1, putting unused apps into standby to save battery. Turning it off sets it back to 0."),
+            "bgAppStandby", "app_standby",
+            Config.BG_APP_STANDBY_ON, Config.BG_APP_STANDBY_OFF) { Config.bgAppStandbyOn(it) }
+
+        fun confirmRun(title: String, warning: String, cmd: String, doneMsg: String) {
+            val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            body.addView(labelText(warning, 14f, sub = true))
+            sheet(title, body, listOf(
+                tr("キャンセル", "Cancel") to { d: Dialog -> d.dismiss() },
+                tr("実行する", "Run") to { d: Dialog ->
+                    d.dismiss()
+                    val s = WatchService.service
+                    if (s == null) {
+                        connText()
+                        toast(tr("Shizuku未接続のため実行しない。先に開始して接続してね",
+                            "Shizuku is not connected, so nothing was run. Start first to connect"))
+                    } else Thread {
+                        try { s.shell("$cmd; echo done") } catch (_: Exception) {}
+                        handler.post { toast(doneMsg) }
+                    }.start()
+                }))
+        }
+        c.addView(tonalButton(tr("バックグラウンドのアプリを全部終了（am kill-all）",
+            "Kill all background apps (am kill-all)")) {
+            confirmRun(
+                tr("バックグラウンドのアプリを全部終了", "Kill all background apps"),
+                tr("警告: バックグラウンドで動いているアプリを今すぐ全部終了する。未保存の作業が消えたり、通知が止まったりすることがある。取り消せない（一回限り）。",
+                    "Warning: this immediately kills every app running in the background. Unsaved work may be lost and notifications may stop. This cannot be undone (one-shot)."),
+                Config.BG_KILL_ALL,
+                tr("バックグラウンドのアプリを終了した", "Background apps killed"))
+        })
+        c.addView(tonalButton(tr("Dozeを強制アイドル（実験的）",
+            "Force Doze idle (experimental)")) {
+            confirmRun(
+                tr("Dozeを強制アイドル", "Force Doze idle"),
+                tr("警告（実験的）: 端末を強制的にDoze（アイドル）状態へ入れる。通知や同期が遅れることがある。画面を点ける・充電するなどの通常操作で戻る想定だが、機種により効かない場合がある（一回限り）。",
+                    "Warning (experimental): forces the device into Doze idle. Notifications and sync may be delayed. Normal use such as turning the screen on or charging should bring it back, but it may not work on every device (one-shot)."),
+                Config.BG_FORCE_IDLE,
+                tr("Doze強制アイドルを実行した", "Force-idle run"))
+        })
+        c.addView(labelText(tr(
+            "コマンド仕様は cameleonnbss/originos-toolkit（MIT License）由来。",
+            "Command specs based on cameleonnbss/originos-toolkit (MIT License)."), 12f, sub = true))
+
+        connText()
+        readNow()
+        // The shell service usually connects after this card is built;
+        // pick the live values up once it appears (checked by the 1s
+        // refresh loop, shell read runs only until it succeeds once).
+        checklistRefresh.add {
+            connText()
+            if (!readDone && WatchService.service != null) readNow()
+            if (WatchService.service == null) readDone = false
+        }
+        return c
     }
 
     override fun onResume() {
@@ -1322,7 +1531,18 @@ class MainActivity : Activity() {
         if (cpuT > 0) sb.append(" CPU: ").append(cpuT).append("℃")
         if (gpuT > 0) sb.append(" GPU: ").append(gpuT).append("℃")
         val fps = o.optInt("fps", -1)
-        if (fps >= 0) sb.append("\nFPS: ").append(fps)
+        if (fps >= 0) {
+            sb.append("\nFPS: ").append(fps)
+            val fpsOut = o.optInt("fpsOut", -1)
+            if (fpsOut > 0) sb.append("→").append(fpsOut)
+            // Raw SF global present rate / panel refresh config: MEMC
+            // inserts after SurfaceFlinger, so these are pre-MEMC
+            // diagnostics, not the interpolated output above.
+            val fpsGlobal = o.optInt("fpsGlobal", -1)
+            if (fpsGlobal >= 0) sb.append(" (SF global ").append(fpsGlobal).append(")")
+            val refreshHz = o.optInt("refreshHz", -1)
+            if (refreshHz > 0) sb.append(" refresh ").append(refreshHz).append("Hz")
+        }
         val pr = o.optString("pauseReason")
         if (pr.isNotEmpty()) sb.append("\n").append(when (pr) {
             "battery" -> tr("電池条件で停止中", "Paused (battery condition)")

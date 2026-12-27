@@ -53,6 +53,47 @@ class ConfigTest {
     }
 
     @Test
+    fun bgTweakCommandsMatchToolkitSpecs() {
+        assertEquals("device_config put activity_manager max_cached_processes 64",
+            Config.BG_MAX_CACHED_ON)
+        assertEquals("device_config delete activity_manager max_cached_processes",
+            Config.BG_MAX_CACHED_OFF)
+        assertEquals("settings put global app_standby_enabled 1", Config.BG_APP_STANDBY_ON)
+        assertEquals("settings put global app_standby_enabled 0", Config.BG_APP_STANDBY_OFF)
+        assertEquals("am kill-all", Config.BG_KILL_ALL)
+        assertEquals("dumpsys deviceidle force-idle", Config.BG_FORCE_IDLE)
+        assertTrue(Config.bgReadCmd().contains(
+            "device_config get activity_manager max_cached_processes"))
+        assertTrue(Config.bgReadCmd().contains("settings get global app_standby_enabled"))
+    }
+
+    @Test
+    fun bgValueParsingAndOnState() {
+        val out = "max_cached=64\napp_standby=1"
+        assertEquals("64", Config.parseBgValue(out, "max_cached"))
+        assertEquals("1", Config.parseBgValue(out, "app_standby"))
+        assertTrue(Config.bgMaxCachedOn(Config.parseBgValue(out, "max_cached")))
+        assertTrue(Config.bgAppStandbyOn(Config.parseBgValue(out, "app_standby")))
+
+        val unset = "max_cached=null\napp_standby=null"
+        assertEquals("null", Config.parseBgValue(unset, "max_cached"))
+        assertFalse(Config.bgMaxCachedOn(Config.parseBgValue(unset, "max_cached")))
+        assertFalse(Config.bgAppStandbyOn(Config.parseBgValue(unset, "app_standby")))
+
+        val reverted = "max_cached=null\napp_standby=0"
+        assertFalse(Config.bgAppStandbyOn(Config.parseBgValue(reverted, "app_standby")))
+
+        // Other values are shown as-is and do not count as this toggle being on.
+        assertFalse(Config.bgMaxCachedOn("32"))
+        assertFalse(Config.bgMaxCachedOn(null))
+        assertFalse(Config.bgAppStandbyOn(null))
+        assertNull(Config.parseBgValue("", "max_cached"))
+        assertNull(Config.parseBgValue("error: something", "app_standby"))
+        // Prefix keys must not bleed into each other.
+        assertNull(Config.parseBgValue("max_cached_extra=64", "max_cached"))
+    }
+
+    @Test
     fun pkgAliasesHasExpectedEntriesAndInvariants() {
         val aliases = Config.pkgAliases
         assertEquals(18, aliases.size)
